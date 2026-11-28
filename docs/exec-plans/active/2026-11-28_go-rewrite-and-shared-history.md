@@ -169,7 +169,7 @@ freebuff-auth run -a work -- --continue 2026-11-28T10-15-30.123Z
 
 - `rename Q NAME` = set alias (validasi Rust: 1–64 karakter, tanpa kontrol/spasi di tepi, bukan angka murni, bukan `-`, unik case-insensitive terhadap alias/email/user_id/key akun lain). `rename Q --clear` menghapusnya.
 - Nama tampil di `list`, picker, `sessions`, `current`, dan pesan `run`. Kolom "name" di tabel memakai alias lalu email.
-- **Folder profil tidak di-rename.** Item keychain di-key oleh path absolut `credentials.json`, sehingga memindah folder memutus token. Dir tetap `profiles/<uuid>`. (Bila kelak diperlukan: perintah terpisah `profile move` yang menyalin token ke item path baru lalu menghapus yang lama. Out of scope v1.)
+- **Folder profil tidak di-rename.** Item keychain di-key oleh path absolut `credentials.json`, sehingga memindah folder memutus token. Dir tetap `profiles/<uuid>`. (Bila kelak diperlukan: perintah terpisah `profile move` yang menyalin token ke item path baru lalu menghapus yang lama. Diputuskan user 2026-11-28: tidak akan dibuat; `rename` sudah cukup.)
 - Picker: tombol `r` membuka input inline dengan nama lama terisi; Enter menyimpan, Esc batal, string kosong = clear.
 - Rename aman dilakukan saat akun sedang berjalan, karena hanya metadata registry yang berubah.
 
