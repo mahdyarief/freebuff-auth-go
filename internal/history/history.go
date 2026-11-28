@@ -583,7 +583,7 @@ func (l Layout) mergeProjectsOut(p Profile) error {
 				return err
 			}
 			if !copied {
-				if err := l.parkChat(from); err != nil {
+				if err := l.keepLoser(project.Name(), from, to); err != nil {
 					return err
 				}
 			}
@@ -813,15 +813,6 @@ func chatModTime(dir string) (time.Time, bool) {
 	return newest, !newest.IsZero()
 }
 
-// parkChat keeps the losing side of a chat conflict under shared/conflicts so a
-// copy that lost the newest-wins race is never silently dropped.
-func (l Layout) parkChat(from string) error {
-	id := filepath.Base(from)
-	stamp := strings.ReplaceAll(time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), ":", "-")
-	dst := filepath.Join(l.Shared(), "conflicts", id+"-"+stamp)
-	return copyTree(from, dst)
-}
-
 // syncsProjects reports whether chats live in per-profile copies, which is what
 // sync mode does instead of linking projects/ to the store.
 func (l Layout) syncsProjects() bool {
@@ -921,9 +912,10 @@ func Doctor(home string, profiles []Profile, fix bool) ([]Problem, error) {
 		return problems, nil
 	}
 
+	// Sync mode keeps real per-profile copies on purpose.
 	for _, p := range profiles {
 		projects := filepath.Join(p.Dir, "projects")
-		if !fsx.IsLink(projects) {
+		if mode != config.HistorySync && !fsx.IsLink(projects) {
 			problems = append(problems, Problem{
 				Kind:    "projects-not-linked",
 				Path:    projects,
@@ -979,6 +971,12 @@ func Doctor(home string, profiles []Profile, fix bool) ([]Problem, error) {
 	}
 
 	problems = append(problems, l.byokProblems()...)
+
+	legacy, err := l.legacyConflictProblems(fix)
+	problems = append(problems, legacy...)
+	if err != nil {
+		return problems, err
+	}
 
 	return problems, nil
 }

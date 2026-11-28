@@ -157,6 +157,13 @@ Status: ☐ belum · ◐ sebagian · ☑ selesai dan terverifikasi. Kerjakan **s
     - tidak ada file di folder X yang ditulis wrapper (cek lewat hash saat jeda, atau pastikan hanya fake yang menulis).
 - ☐ **G2.5 E2E P3**: A memegang X; B diluncurkan tanpa argumen lalu `FAKE_CHAT_SELECT=X`. Deteksi dan fork harus berjalan sama seperti G2.4.
 - ☐ **G2.6 Sync mode** memakai `ForkChat` untuk pihak yang kalah. Regresi: test sync yang sudah ada tetap hijau, dan konflik tercatat di `conflicts.json`.
+  - Sudah dikerjakan di v0.1.2: `internal/history/fork.go` (`keepLoser`, `forkChat`, `messagesPrefix`, `conflicts.json` dengan dedupe per hash) dan migrasi `shared/conflicts/` di `doctor --fix`. G1.2 sebaiknya memakai ulang `forkChat`, bukan membuat fungsi baru. Sisa G2.6 di bawah ini hanya relevan bila ada perubahan.
+  - Kondisi sebelumnya (commit `e19fa54`): salinan yang kalah disimpan di `shared/conflicts/<chatId>-<ts>/`. Lokasi itu tidak terlihat di `/history` dan tidak tercatat di indeks.
+  - Ganti mekanisme ini, jangan dibiarkan berdampingan:
+    1. pihak yang kalah di sync ditulis lewat `ForkChat`;
+    2. `history doctor --fix` memigrasikan direktori lama `shared/conflicts/*` menjadi fork chat beserta entri `conflicts.json`;
+    3. direktori lama baru dihapus setelah migrasi terverifikasi.
+  - Test migrasi wajib ada.
 
 ### Fase G3: UX dan docs
 

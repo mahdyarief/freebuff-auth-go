@@ -82,7 +82,7 @@ restores the exec bit if an unusual install dropped it.
 After the one-time setup, a release is one command:
 
 ```bash
-make release VERSION=v0.1.1
+make release VERSION=v0.1.2
 ```
 
 `scripts/release-tag.sh` refuses unless you are on `main`, tracked files are

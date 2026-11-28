@@ -66,9 +66,11 @@ in `internal/harness`.
 
 Sync mode keeps real copies in every profile because the filesystem cannot link.
 It merges in before a run (`SyncIn`) and out afterwards (`SyncOut`), keeping the
-newer of `run-state.json`/`chat-messages.json` and parking the losing copy under
-`shared/conflicts/<chatId>-<ts>/`. Link mode falls back to sync automatically when
-the platform refuses to create a link.
+newer of `run-state.json`/`chat-messages.json`. A losing copy with messages the
+winner lacks becomes a fork chat (`internal/history/fork.go`: `keepLoser`,
+`forkChat`, indexed in `shared/conflicts.json`); an older prefix is dropped as
+nothing was lost. Link mode falls back to sync automatically when the platform
+refuses to create a link.
 
 `shared/.lock` serialises the store merge, so parallel `run -a` sessions cannot drop
 each other's chats or prompt history. `.migration.json` records every step of an

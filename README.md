@@ -87,7 +87,7 @@ Check it:
 
 ```text
 $ freebuff-auth --version
-freebuff-auth 0.1.1
+freebuff-auth 0.1.2
 ```
 
 This installs two commands, `freebuff-auth` and `freebuff-switch`, on Windows,
@@ -368,8 +368,9 @@ the only file that carries a user id.
 If the filesystem cannot link (FAT, some network shares), or you ask for it with
 `history enable --mode sync`, every profile keeps a real copy instead: the store
 is merged in before a run and out after it, the newest version of a chat wins,
-and the losing copy is parked under `shared/conflicts/` instead of being thrown
-away. Link mode falls back to this automatically and says so:
+and a losing copy that has messages the newer one lacks is kept as a separate
+chat (it shows up in `/history`, listed in `shared/conflicts.json`) instead of
+being thrown away. Link mode falls back to this automatically and says so:
 `Shared history is on (sync mode; links unavailable)`.
 
 ## Freebucks balance

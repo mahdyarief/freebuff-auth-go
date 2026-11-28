@@ -687,12 +687,29 @@ func TestJ11_SyncMode(t *testing.T) {
 	if got := messagesOf(t, store, chatID); !contains(got, "from b") || contains(got, "from a") {
 		t.Fatalf("the newest copy should win, store has %v", got)
 	}
-	loser, err := filepath.Glob(filepath.Join(e.home, "shared", "conflicts", chatID+"*"))
-	if err != nil || len(loser) == 0 {
-		t.Fatalf("the losing copy must be kept aside, got %v (%v)", loser, err)
+	// The losing copy becomes a fork chat in the store (visible in /history)
+	// and is indexed in shared/conflicts.json.
+	var index map[string]struct {
+		From    string `json:"from"`
+		Project string `json:"project"`
 	}
-	if got := messagesAt(t, loser[0]); !contains(got, "from a") {
-		t.Fatalf("the parked copy should hold the losing version, got %v", got)
+	data, err := os.ReadFile(filepath.Join(e.home, "shared", "conflicts.json"))
+	if err != nil || json.Unmarshal(data, &index) != nil || len(index) != 1 {
+		t.Fatalf("conflicts.json must index one fork, got %s (%v)", data, err)
+	}
+	for forkID, c := range index {
+		if c.From != chatID {
+			t.Fatalf("fork %s points at %q, want %q", forkID, c.From, chatID)
+		}
+		if !contains(e.chats(filepath.Join(e.home, "shared")), forkID) {
+			t.Fatalf("fork %s is not a chat in the store: %v", forkID, e.chats(filepath.Join(e.home, "shared")))
+		}
+		if got := messagesOf(t, store, forkID); !contains(got, "from a") {
+			t.Fatalf("the fork should hold the losing version, got %v", got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.home, "shared", "conflicts")); !os.IsNotExist(err) {
+		t.Fatalf("no legacy shared/conflicts/ dir expected (err=%v)", err)
 	}
 }
 

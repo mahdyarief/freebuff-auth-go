@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/config"
 	"github.com/mahdyarief/freebuff-auth-go/internal/fsx"
@@ -449,40 +448,6 @@ func TestEnable_FallsBackToSyncWhenLinksUnavailable(t *testing.T) {
 	}
 	if !(Layout{Home: home}).FallbackUsed() {
 		t.Fatal("the fallback should be recorded in .migration.json")
-	}
-}
-
-func TestSyncOut_ParksTheLosingCopy(t *testing.T) {
-	home := t.TempDir()
-	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1")
-	p2 := makeProfile(t, filepath.Join(home, "profiles", "k2"), "chat-2")
-	if err := Enable(home, EnableOptions{Profiles: []Profile{p1, p2}, Mode: config.HistorySync}); err != nil {
-		t.Fatalf("enable: %v", err)
-	}
-
-	// The store holds a newer version of chat-1 than profile k1 does.
-	l := Layout{Home: home}
-	stored := filepath.Join(l.SharedProjects(), "proj", "chats", "chat-1")
-	if err := os.WriteFile(filepath.Join(stored, "chat-messages.json"), []byte(`[{"role":"user","content":"new"}]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	local := filepath.Join(p1.Dir, "projects", "proj", "chats", "chat-1")
-	old := time.Now().Add(-time.Hour)
-	for _, name := range []string{"run-state.json", "chat-messages.json"} {
-		if err := os.Chtimes(filepath.Join(local, name), old, old); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := l.SyncOut(p1); err != nil {
-		t.Fatalf("sync out: %v", err)
-	}
-	if data, err := os.ReadFile(filepath.Join(stored, "chat-messages.json")); err != nil || !strings.Contains(string(data), "new") {
-		t.Fatalf("the newer copy should win, got %s (%v)", data, err)
-	}
-	parked, err := filepath.Glob(filepath.Join(l.Shared(), "conflicts", "chat-1*"))
-	if err != nil || len(parked) == 0 {
-		t.Fatalf("the losing copy must be kept aside, got %v (%v)", parked, err)
 	}
 }
 

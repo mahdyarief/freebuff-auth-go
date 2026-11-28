@@ -35,7 +35,9 @@ Two modes:
 2. **Sync mode (fallback).** For filesystems that don't support links (FAT, some network shares):
    two-way merge per `chatId` before `run`/`switch` and after `freebuff` exits. For the same
    `chatId`, the winner is the file with the newer `run-state.json`/`chat-messages.json` mtime,
-   and the loser is backed up under `shared/conflicts/<chatId>-<ts>/`.
+   and a loser that holds messages the winner lacks becomes a **fork chat** in the store
+   (Freebuff's id format, fresh trace), indexed in `shared/conflicts.json`. A loser that is
+   only an older prefix of the winner lost nothing and is not kept.
 
 Link mode falls back to sync mode automatically when the platform cannot create the link
 (EPERM/ENOTSUP on Unix, ERROR_PRIVILEGE_NOT_HELD/ERROR_NOT_SUPPORTED on Windows). The fallback is
@@ -88,8 +90,10 @@ settings, analytics id). `projects/` in each profile and the live dir become lin
 - Shared history is opt-in and reversible; `history disable` restores per-profile directories.
 - Sync mode never links: every profile holds a real copy that is merged in before a run and out
   after it, so a platform without links still shares history (at the cost of copies).
-- A chat changed in two places keeps the newest version in the store and parks the other one under
-  `shared/conflicts/`, so no conversation is silently dropped.
+- A chat changed in two places keeps the newest version in place and turns the other one into a
+  fork chat that shows up in `/history`, so no conversation is silently dropped. Older prefixes
+  (another session just moved the chat on) are not conflicts. `history doctor --fix` migrates
+  copies parked under `shared/conflicts/` by development builds into fork chats.
 - Re-running `history enable` in the same mode with every profile linked is a no-op; it does not
   rewrite the store, the backups or `.migration.json`.
 - The shared store lives under the auth home, not under any profile, so it outlives individual
