@@ -24,10 +24,24 @@ if command -v cygpath >/dev/null 2>&1; then SANDBOX="$(cygpath -m "$SANDBOX")"; 
 
 cleanup() {
 	case "$SANDBOX" in
-		*freebuff-auth-sandbox.*) rm -rf -- "$SANDBOX" ;;
+		*freebuff-auth-sandbox.*)
+			# Go and npm write read-only cache files; make them deletable first.
+			chmod -R u+w -- "$SANDBOX" 2>/dev/null || true
+			rm -rf -- "$SANDBOX" 2>/dev/null || true
+			;;
 	esac
 }
 trap cleanup EXIT
+
+# Keep Go's build and module caches where they are: they hold no Freebuff data,
+# and their read-only files would otherwise land in (and be re-downloaded into)
+# every sandbox.
+if command -v go >/dev/null 2>&1; then
+	GOMODCACHE="$(go env GOMODCACHE)"
+	GOCACHE="$(go env GOCACHE)"
+	GOPATH="$(go env GOPATH)"
+	export GOMODCACHE GOCACHE GOPATH
+fi
 
 mkdir -p "$SANDBOX/home" "$SANDBOX/auth" "$SANDBOX/config" "$SANDBOX/bin" "$SANDBOX/tmp"
 

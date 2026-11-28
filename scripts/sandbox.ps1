@@ -28,6 +28,10 @@ $vars = [ordered]@{
     FREEBUFF_AUTH_API_URL        = 'http://127.0.0.1:9'
     NEXT_PUBLIC_CODEBUFF_APP_URL = $null
 }
+# Keep Go's build and module caches where they are (no Freebuff data in them).
+if (Get-Command go -ErrorAction SilentlyContinue) {
+    foreach ($k in 'GOMODCACHE', 'GOCACHE', 'GOPATH') { $vars[$k] = (& go env $k) }
+}
 $saved = @{}
 foreach ($k in $vars.Keys) {
     $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
