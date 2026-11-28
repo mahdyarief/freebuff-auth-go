@@ -61,34 +61,39 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 	// The Bucks column is fetched from the balance endpoint unless disabled.
 	balances, sharedNote := a.listBalances(mgr, rows, noCredits, refresh)
 
-	for i, acc := range rows {
-		isActive := acc.Key == activeKey
-		prefix := "  "
-		if isActive {
-			prefix = "> "
-		}
+	// In JSON mode stdout must carry nothing but the document, so the table is
+	// only painted for humans.
+	if !a.jsonMode {
+		for i, acc := range rows {
+			isActive := acc.Key == activeKey
+			prefix := "  "
+			if isActive {
+				prefix = "> "
+			}
 
-		name := ""
-		if acc.Alias != "" {
-			name = acc.Alias
-		} else {
-			name = acc.Email
-		}
-		line := fmt.Sprintf("%s%d. %s <%s>", prefix, i+1, name, acc.UserID)
-		if isActive {
-			line += " [active]"
-		}
-		if b, ok := balances[acc.Key]; ok {
-			line += fmt.Sprintf("  Bucks: %s", b)
-		}
-		fmt.Println(line)
+			name := ""
+			if acc.Alias != "" {
+				name = acc.Alias
+			} else {
+				name = acc.Email
+			}
+			line := fmt.Sprintf("%s%d. %s <%s>", prefix, i+1, name, acc.UserID)
+			if isActive {
+				line += " [active]"
+			}
+			if b, ok := balances[acc.Key]; ok {
+				line += fmt.Sprintf("  Bucks: %s", b)
+			}
+			fmt.Println(line)
 
-		if acc.Name != "" && acc.Alias == "" {
-			fmt.Fprintf(os.Stderr, "   Name: %s\n", acc.Name)
-		}
-		fmt.Fprintf(os.Stderr, "   Config: %s\n", acc.ConfigDir)
-		if acc.CreatedAtUnix > 0 {
-			fmt.Fprintf(os.Stderr, "   Added: %s\n", registry.AddedAtLocal(acc.CreatedAtUnix))
+			if acc.Name != "" && acc.Alias == "" {
+				fmt.Fprintf(os.Stderr, "   Name: %s\n", acc.Name)
+			}
+			fmt.Fprintf(os.Stderr, "   Config: %s\n", acc.ConfigDir)
+
+			if acc.CreatedAtUnix > 0 {
+				fmt.Fprintf(os.Stderr, "   Added: %s\n", registry.AddedAtLocal(acc.CreatedAtUnix))
+			}
 		}
 	}
 

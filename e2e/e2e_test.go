@@ -85,6 +85,9 @@ func newEnv(t *testing.T) *env {
 	t.Setenv("FREEBUFF_AUTH_STORAGE", "file")
 	t.Setenv("FREEBUFF_BIN", fakePath)
 	t.Setenv("FAKE_REPORT_DIR", e.report)
+	// Point the balance endpoint at a closed loopback port so no test can ever
+	// reach codebuff.com; the balance test overrides this with fakeapi.
+	t.Setenv("FREEBUFF_AUTH_API_URL", "http://127.0.0.1:1")
 	t.Setenv("HOME", root)
 	t.Setenv("USERPROFILE", root)
 	return e
@@ -375,6 +378,149 @@ func TestJ14_J16_BucksColumnAndTokenSafety(t *testing.T) {
 	}
 	if strings.Contains(string(cacheData), "fake-token") {
 		t.Fatal("token cached on disk")
+	}
+}
+
+// J1: a registry written by Rust v0.2.0 is read unchanged, and read-only
+// commands leave the file byte-identical while still understanding its order.
+func TestJ1_RustGoldenRegistry(t *testing.T) {
+	e := newEnv(t)
+
+	fixture, err := os.ReadFile(filepath.Join("..", "internal", "registry", "testdata", "rust-v0.2.0", "accounts.json"))
+	if err != nil {
+		t.Fatalf("reading the golden fixture: %v", err)
+	}
+
+	// Point each account at a real profile directory in this sandbox.
+	var doc struct {
+		Version  int `json:"version"`
+		Accounts []struct {
+			Key       string `json:"key"`
+			UserID    string `json:"user_id"`
+			Email     string `json:"email"`
+			Name      string `json:"name"`
+			Alias     string `json:"alias,omitempty"`
+			ConfigDir string `json:"config_dir"`
+			Original  bool   `json:"original"`
+			CreatedAt uint64 `json:"created_at_unix,omitempty"`
+		} `json:"accounts"`
+		Active             string `json:"active"`
+		Previous           string `json:"previous"`
+		OriginalDiscovered bool   `json:"original_discovered"`
+	}
+	if err := json.Unmarshal(fixture, &doc); err != nil {
+		t.Fatalf("the fixture must be valid JSON: %v", err)
+	}
+	if doc.Version != 1 || len(doc.Accounts) != 3 {
+		t.Fatalf("unexpected fixture shape: version=%d accounts=%d", doc.Version, len(doc.Accounts))
+	}
+
+	for i := range doc.Accounts {
+		dir := filepath.Join(e.root, "profiles", doc.Accounts[i].Key)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		creds := fmt.Sprintf(`{"default":{"id":%q,"email":%q,"fingerprintId":"fp-%d",`+
+			`"fingerprintHash":"fh-%d","authToken":"fake-token-%d","tokenStore":"file"}}`,
+			doc.Accounts[i].UserID, doc.Accounts[i].UserID+"@test.com", i, i, i)
+		if err := os.WriteFile(filepath.Join(dir, "credentials.json"), []byte(creds), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		doc.Accounts[i].ConfigDir = dir
+	}
+
+	patched, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	regPath := filepath.Join(e.home, "accounts.json")
+	if err := os.WriteFile(regPath, append(patched, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := hashFile(t, regPath)
+
+	out := e.mustRun("list", "--json", "--no-credits")
+
+	var envelope struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Accounts []struct {
+				Key       string `json:"key"`
+				UserID    string `json:"user_id"`
+				Email     string `json:"email"`
+				Alias     string `json:"alias"`
+				Active    bool   `json:"active"`
+				CreatedAt uint64 `json:"created_at_unix"`
+			} `json:"accounts"`
+			Active string `json:"active"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &envelope); err != nil {
+		t.Fatalf("list --json output is not JSON: %v\n%s", err, out)
+	}
+	// stdout must be JSON only: a human table here would break `| jq`.
+	if !strings.HasPrefix(strings.TrimSpace(out), "{") {
+		t.Fatalf("stdout must start with the JSON document:\n%s", out)
+	}
+	if !envelope.OK {
+		t.Fatalf("expected ok=true, got %v\n%s", envelope.OK, out)
+	}
+	listed := envelope.Data
+
+	if len(listed.Accounts) != 3 {
+		t.Fatalf("expected 3 accounts, got %d:\n%s", len(listed.Accounts), out)
+	}
+	for i, want := range []string{"user-rust-aaa", "user-rust-bbb", "user-rust-ccc"} {
+		if listed.Accounts[i].UserID != want {
+			t.Fatalf("order changed at %d: got %q, want %q", i, listed.Accounts[i].UserID, want)
+		}
+		if listed.Accounts[i].CreatedAt != uint64(1700000001+i) {
+			t.Fatalf("created_at_unix changed at %d: %d", i, listed.Accounts[i].CreatedAt)
+		}
+	}
+	if listed.Accounts[0].Alias != "work" {
+		t.Fatalf("alias lost: %+v", listed.Accounts[0])
+	}
+	if listed.Active != doc.Active || !listed.Accounts[2].Active {
+		t.Fatalf("active account misreported: %+v (active=%s)", listed.Accounts, listed.Active)
+	}
+
+	// A read-only command must not rewrite the Rust file at all.
+	if after := hashFile(t, regPath); after != before {
+		t.Fatal("list rewrote accounts.json")
+	}
+
+	// Switching keeps every account and still produces a v1 document.
+	e.mustRun("switch", "2")
+	state, err := os.ReadFile(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var afterSwitch struct {
+		Version  int `json:"version"`
+		Accounts []struct {
+			UserID    string `json:"user_id"`
+			CreatedAt uint64 `json:"created_at_unix"`
+		} `json:"accounts"`
+		Active   string `json:"active"`
+		Previous string `json:"previous"`
+	}
+	if err := json.Unmarshal(state, &afterSwitch); err != nil {
+		t.Fatalf("switch produced an unreadable registry: %v", err)
+	}
+	if afterSwitch.Version != 1 || len(afterSwitch.Accounts) != 3 {
+		t.Fatalf("switch changed the schema: %+v", afterSwitch)
+	}
+	for i, want := range []string{"user-rust-aaa", "user-rust-bbb", "user-rust-ccc"} {
+		if afterSwitch.Accounts[i].UserID != want || afterSwitch.Accounts[i].CreatedAt != uint64(1700000001+i) {
+			t.Fatalf("switch dropped account data at %d: %+v", i, afterSwitch.Accounts[i])
+		}
+	}
+	if afterSwitch.Active != doc.Accounts[1].Key {
+		t.Fatalf("switch did not activate account 2: %q", afterSwitch.Active)
+	}
+	if afterSwitch.Previous != doc.Active {
+		t.Fatalf("switch lost previous: %q", afterSwitch.Previous)
 	}
 }
 

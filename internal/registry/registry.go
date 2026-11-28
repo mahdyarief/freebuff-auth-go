@@ -26,7 +26,7 @@ type Account struct {
 	Name          string `json:"name"`
 	Alias         string `json:"alias,omitempty"`
 	ConfigDir     string `json:"config_dir"`
-	Original      bool   `json:"original,omitempty"`
+	Original      bool   `json:"original"`
 	CreatedAtUnix uint64 `json:"created_at_unix,omitempty"`
 }
 

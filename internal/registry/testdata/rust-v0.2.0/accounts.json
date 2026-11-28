@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "accounts": [
+    {
+      "key": "6f1c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+      "user_id": "user-rust-aaa",
+      "email": "aaa@example.test",
+      "name": "AAA",
+      "alias": "work",
+      "config_dir": "/home/example/.config/freebuff-auth/profiles/6f1c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+      "original": false,
+      "created_at_unix": 1700000001
+    },
+    {
+      "key": "7a2d2e3f-4b5c-4d6e-9f0a-1b2c3d4e5f60",
+      "user_id": "user-rust-bbb",
+      "email": "bbb@example.test",
+      "name": "",
+      "config_dir": "/home/example/.config/freebuff-auth/profiles/7a2d2e3f-4b5c-4d6e-9f0a-1b2c3d4e5f60",
+      "original": false,
+      "created_at_unix": 1700000002
+    },
+    {
+      "key": "8b3e3f40-5c6d-4e7f-a01b-2c3d4e5f6071",
+      "user_id": "user-rust-ccc",
+      "email": "ccc@example.test",
+      "name": "",
+      "config_dir": "/home/example/.config/manicode",
+      "original": true,
+      "created_at_unix": 1700000003
+    }
+  ],
+  "active": "8b3e3f40-5c6d-4e7f-a01b-2c3d4e5f6071",
+  "previous": "6f1c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+  "original_discovered": true
+}
