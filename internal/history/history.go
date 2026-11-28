@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/config"
 	"github.com/mahdyarief/freebuff-auth-go/internal/fsx"
+	"github.com/mahdyarief/freebuff-auth-go/internal/sandbox"
 )
 
 // MaxMessageHistory mirrors Freebuff's MAX_HISTORY_SIZE.
@@ -164,12 +166,25 @@ func Enable(home string, opts EnableOptions) error {
 		return fmt.Errorf("unsupported history mode %q", mode)
 	}
 
+	dirs := append([]Profile{}, opts.Profiles...)
+	if opts.LiveDir != "" {
+		dirs = append(dirs, Profile{Key: "", Dir: opts.LiveDir})
+	}
+
+	// Already enabled and every directory linked: nothing to migrate, and
+	// rewriting the store here would only churn backups and migration state.
+	if cfg, err := config.Load(home); err == nil && cfg.Mode() == mode && allLinked(l, dirs) {
+		return nil
+	}
+
 	if err := fsx.PrivateDir(l.SharedProjects()); err != nil {
 		return fmt.Errorf("creating shared store: %w", err)
 	}
 
+	// A finished migration is history, not state: start a fresh record so
+	// repeated runs do not keep appending to the completed list.
 	mig := Migration{Direction: "enable", StartedAt: time.Now().UTC().Format(time.RFC3339)}
-	if err := readJSON(l.Migration(), &mig); err != nil || mig.Direction != "enable" {
+	if err := readJSON(l.Migration(), &mig); err != nil || mig.Direction != "enable" || mig.Done {
 		mig = Migration{Direction: "enable", StartedAt: time.Now().UTC().Format(time.RFC3339)}
 	}
 
@@ -178,17 +193,13 @@ func Enable(home string, opts EnableOptions) error {
 		return err
 	}
 
-	dirs := append([]Profile{}, opts.Profiles...)
-	if opts.LiveDir != "" {
-		dirs = append(dirs, Profile{Key: "", Dir: opts.LiveDir})
-	}
-
-	for _, p := range dirs {
+	for i, p := range dirs {
 		if err := l.adoptProjects(p, owners); err != nil {
 			return err
 		}
 		mig.Completed = append(mig.Completed, "adopt:"+p.Dir)
 		_ = writeJSON(l.Migration(), mig)
+		crashAfterStep("adopt:" + strconv.Itoa(i))
 	}
 
 	// Merge prompt history into the shared copy.
@@ -204,24 +215,51 @@ func Enable(home string, opts EnableOptions) error {
 		return err
 	}
 	mig.Completed = append(mig.Completed, "message-history")
+	_ = writeJSON(l.Migration(), mig)
+	crashAfterStep("message-history")
 
 	if err := l.WriteOwners(owners); err != nil {
 		return err
 	}
 
-	// Link every profile (and the live dir) to the shared store.
-	for _, p := range dirs {
-		if err := LinkProjects(l, p.Dir); err != nil {
-			return err
+	// Link every profile (and the live dir) to the shared store. When the
+	// platform cannot link, fall back to sync mode rather than failing.
+	if mode == config.HistoryLink {
+		for i, p := range dirs {
+			err := LinkProjects(l, p.Dir)
+			if err != nil {
+				if !errors.Is(err, errLinksUnavailable) && !linkUnsupported(err) {
+					return err
+				}
+				mode = config.HistorySync
+				mig.Completed = append(mig.Completed, "fallback:sync")
+				_ = writeJSON(l.Migration(), mig)
+				break
+			}
+			mig.Completed = append(mig.Completed, "link:"+p.Dir)
+			_ = writeJSON(l.Migration(), mig)
+			crashAfterStep("link:" + strconv.Itoa(i))
 		}
-		mig.Completed = append(mig.Completed, "link:"+p.Dir)
-		_ = writeJSON(l.Migration(), mig)
+	}
+
+	// Sync mode gives every profile a real copy of the store instead of a link.
+	if mode == config.HistorySync {
+		for i, p := range dirs {
+			if err := replaceLinkWithCopy(l, p.Dir); err != nil {
+				return err
+			}
+			mig.Completed = append(mig.Completed, "copy:"+p.Dir)
+			_ = writeJSON(l.Migration(), mig)
+			crashAfterStep("copy:" + strconv.Itoa(i))
+		}
 	}
 	for _, p := range dirs {
 		if err := syncMessageHistory(l.SharedMessageHistory(), filepath.Join(p.Dir, "message-history.json")); err != nil {
 			return err
 		}
 	}
+
+	crashAfterStep("before-config")
 
 	mig.Done = true
 	if err := writeJSON(l.Migration(), mig); err != nil {
@@ -290,8 +328,67 @@ func (l Layout) adoptProjects(p Profile, owners map[string]Owner) error {
 	return nil
 }
 
+// FallbackUsed reports whether the last enable fell back to sync mode because
+// this platform could not link projects/.
+func (l Layout) FallbackUsed() bool {
+	var mig Migration
+	if err := readJSON(l.Migration(), &mig); err != nil {
+		return false
+	}
+	for _, step := range mig.Completed {
+		if step == "fallback:sync" {
+			return true
+		}
+	}
+	return false
+}
+
+// replaceLinkWithCopy removes a projects/ link (if any) and gives the directory a
+// real copy of the shared store, which is how sync mode works.
+func replaceLinkWithCopy(l Layout, dir string) error {
+	dst := filepath.Join(dir, "projects")
+	if fsx.IsLink(dst) {
+		if err := fsx.Unlink(dst); err != nil {
+			return err
+		}
+	}
+	return copyTree(l.SharedProjects(), dst)
+}
+
+// crashAfterStep stops the process right after a migration step was recorded, so
+// tests can prove enable/disable resumes cleanly. It only fires in the sandbox.
+func crashAfterStep(step string) {
+	if !sandbox.Enabled() || os.Getenv("FREEBUFF_AUTH_TEST_CRASH_AT") != step {
+		return
+	}
+	os.Exit(99)
+}
+
+// linksForcedOff reports whether the sandbox asked link creation to fail so the
+// automatic sync fallback can be exercised. It is ignored outside a sandbox.
+func linksForcedOff() bool {
+	return os.Getenv("FREEBUFF_AUTH_TEST_NO_LINKS") == "1" && sandbox.Enabled()
+}
+
+// allLinked reports whether every directory already points at the shared store.
+func allLinked(l Layout, dirs []Profile) bool {
+	for _, p := range dirs {
+		if !fsx.IsLink(filepath.Join(p.Dir, "projects")) {
+			return false
+		}
+	}
+	return true
+}
+
+// errLinksUnavailable is returned when the platform cannot create the
+// projects/ link that link mode needs.
+var errLinksUnavailable = errors.New("links are not supported here")
+
 // LinkProjects makes <dir>/projects point at the shared store.
 func LinkProjects(l Layout, dir string) error {
+	if linksForcedOff() {
+		return errLinksUnavailable
+	}
 	if err := fsx.PrivateDir(dir); err != nil {
 		return err
 	}
@@ -322,14 +419,28 @@ func Disable(home string, opts DisableOptions) error {
 		dirs = append(dirs, Profile{Key: "", Dir: opts.LiveDir})
 	}
 
-	for _, p := range dirs {
+	// Record progress the same way enable does, so an interrupted disable can be
+	// finished by running it again.
+	mig := Migration{Direction: "disable", StartedAt: time.Now().UTC().Format(time.RFC3339)}
+	if err := readJSON(l.Migration(), &mig); err != nil || mig.Direction != "disable" || mig.Done {
+		mig = Migration{Direction: "disable", StartedAt: time.Now().UTC().Format(time.RFC3339)}
+	}
+
+	for i, p := range dirs {
 		if opts.KeepOnlyActive && p.Key != "" && p.Key != opts.ActiveKey {
 			continue
 		}
 		if err := UnlinkProjects(l, p.Dir); err != nil {
 			return err
 		}
+		mig.Completed = append(mig.Completed, "unlink:"+p.Dir)
+		_ = writeJSON(l.Migration(), mig)
+		crashAfterStep("unlink:" + strconv.Itoa(i))
 	}
+
+	crashAfterStep("before-config")
+	mig.Done = true
+	_ = writeJSON(l.Migration(), mig)
 
 	cfg, err := config.Load(home)
 	if err != nil {
@@ -403,6 +514,24 @@ func syncMessageHistory(src, dst string) error {
 // store. Link mode needs no project copy (the link already sees everything);
 // only message-history.json has to be merged because it stays per profile.
 func (l Layout) SyncOut(p Profile) error {
+	if err := fsx.PrivateDir(l.Shared()); err != nil {
+		return err
+	}
+
+	// Parallel runs merge into the same store; without the lock the last writer
+	// would drop the other session's chats and prompt history.
+	lock, err := lockStore(filepath.Join(l.Shared(), ".lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+
+	if l.syncsProjects() {
+		if err := l.mergeProjectsOut(p); err != nil {
+			return err
+		}
+	}
+
 	incoming := filepath.Join(p.Dir, "message-history.json")
 	var entries []string
 	if err := readJSON(incoming, &entries); err != nil {
@@ -421,17 +550,128 @@ func (l Layout) SyncOut(p Profile) error {
 	return syncMessageHistory(l.SharedMessageHistory(), incoming)
 }
 
-// SyncIn fills the profile's prompt history from the shared store before a run.
+// mergeProjectsOut copies a profile's chats into the shared store, keeping the
+// newest copy of any chat that exists on both sides.
+func (l Layout) mergeProjectsOut(p Profile) error {
+	src := filepath.Join(p.Dir, "projects")
+	if fsx.IsLink(src) {
+		return nil
+	}
+	projects, err := os.ReadDir(src)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, project := range projects {
+		if !project.IsDir() {
+			continue
+		}
+		chats, err := os.ReadDir(filepath.Join(src, project.Name(), "chats"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		for _, chat := range chats {
+			if !chat.IsDir() {
+				continue
+			}
+			from := filepath.Join(src, project.Name(), "chats", chat.Name())
+			to := filepath.Join(l.SharedProjects(), project.Name(), "chats", chat.Name())
+			copied, err := copyChatNewest(from, to)
+			if err != nil {
+				return err
+			}
+			if !copied {
+				if err := l.parkChat(from); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// SyncIn fills the profile from the shared store before a run. In sync mode it
+// also copies the chats in, newest copy winning.
 func (l Layout) SyncIn(p Profile) error {
+	if err := fsx.PrivateDir(p.Dir); err != nil {
+		return err
+	}
+	if l.syncsProjects() {
+		if err := l.mergeProjectsIn(p); err != nil {
+			return err
+		}
+	}
 	dst := filepath.Join(p.Dir, "message-history.json")
 	merged, err := MergeMessageHistory(l.SharedMessageHistory(), dst)
 	if err != nil {
 		return err
 	}
-	if err := fsx.PrivateDir(p.Dir); err != nil {
+	return writeJSON(dst, merged)
+}
+
+// mergeProjectsIn copies the shared store's chats into a profile, keeping a newer
+// local copy when the profile already has one.
+func (l Layout) mergeProjectsIn(p Profile) error {
+	dst := filepath.Join(p.Dir, "projects")
+	if fsx.IsLink(dst) {
+		return nil
+	}
+	projects, err := os.ReadDir(l.SharedProjects())
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	return writeJSON(dst, merged)
+	for _, project := range projects {
+		if !project.IsDir() {
+			continue
+		}
+		chats, err := os.ReadDir(filepath.Join(l.SharedProjects(), project.Name(), "chats"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		for _, chat := range chats {
+			if !chat.IsDir() {
+				continue
+			}
+			src := filepath.Join(l.SharedProjects(), project.Name(), "chats", chat.Name())
+			to := filepath.Join(dst, project.Name(), "chats", chat.Name())
+			if _, err := copyChatNewest(src, to); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// MostRecentChat returns the chat a bare `--continue` would resume: the newest
+// chat (max mtime of run-state.json/chat-messages.json) in the project named
+// after the working directory, mirroring Freebuff's getMostRecentChatDir. It
+// returns "" when there is nothing to resume.
+func (l Layout) MostRecentChat(project string) (string, error) {
+	chats, err := filepath.Glob(filepath.Join(l.SharedProjects(), project, "chats", "*"))
+	if err != nil {
+		return "", err
+	}
+	newest := ""
+	var newestMod time.Time
+	for _, dir := range chats {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		mod, ok := chatModTime(dir)
+		if !ok {
+			continue
+		}
+		if newest == "" || mod.After(newestMod) {
+			newest, newestMod = filepath.Base(dir), mod
+		}
+	}
+	return newest, nil
 }
 
 // ChatsOwnedBy lists chat ids recorded for an account.
@@ -542,14 +782,51 @@ func (l Layout) RecordOwners(accountKey string, since time.Time) (int, error) {
 }
 
 func copyChat(from, to string) error {
-	// A newer copy already in the shared store wins; the loser is kept aside.
-	if info, err := os.Stat(filepath.Join(to, "run-state.json")); err == nil {
-		fromInfo, ferr := os.Stat(filepath.Join(from, "run-state.json"))
-		if ferr == nil && fromInfo.ModTime().Before(info.ModTime()) {
-			return nil
+	_, err := copyChatNewest(from, to)
+	return err
+}
+
+// copyChatNewest copies from into to unless to already holds a newer chat, and
+// reports whether the copy happened.
+func copyChatNewest(from, to string) (bool, error) {
+	dstMod, ok := chatModTime(to)
+	if !ok {
+		return true, copyTree(from, to)
+	}
+	srcMod, ok := chatModTime(from)
+	if ok && srcMod.Before(dstMod) {
+		return false, nil
+	}
+	return true, copyTree(from, to)
+}
+
+// chatModTime returns the newest mtime of the two files that change as a chat is
+// used. A transcript-only edit must count as newer, so run-state.json alone is
+// not enough.
+func chatModTime(dir string) (time.Time, bool) {
+	var newest time.Time
+	for _, name := range []string{"run-state.json", "chat-messages.json"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
 		}
 	}
-	return copyTree(from, to)
+	return newest, !newest.IsZero()
+}
+
+// parkChat keeps the losing side of a chat conflict under shared/conflicts so a
+// copy that lost the newest-wins race is never silently dropped.
+func (l Layout) parkChat(from string) error {
+	id := filepath.Base(from)
+	stamp := strings.ReplaceAll(time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), ":", "-")
+	dst := filepath.Join(l.Shared(), "conflicts", id+"-"+stamp)
+	return copyTree(from, dst)
+}
+
+// syncsProjects reports whether chats live in per-profile copies, which is what
+// sync mode does instead of linking projects/ to the store.
+func (l Layout) syncsProjects() bool {
+	cfg, err := config.Load(l.Home)
+	return err == nil && cfg.Mode() == config.HistorySync
 }
 
 func copyTree(src, dst string) error {
@@ -701,7 +978,47 @@ func Doctor(home string, profiles []Profile, fix bool) ([]Problem, error) {
 		})
 	}
 
+	problems = append(problems, l.byokProblems()...)
+
 	return problems, nil
+}
+
+// byokProblems reports chats bound to a BYOK inference connection. Freebuff
+// refuses to resume such a session from another account, so shared history
+// cannot carry them across. Only inference.source is read.
+func (l Layout) byokProblems() []Problem {
+	projects, err := os.ReadDir(l.SharedProjects())
+	if err != nil {
+		return nil
+	}
+	var problems []Problem
+	for _, project := range projects {
+		chats, err := os.ReadDir(filepath.Join(l.SharedProjects(), project.Name(), "chats"))
+		if err != nil {
+			continue
+		}
+		for _, chat := range chats {
+			path := filepath.Join(l.SharedProjects(), project.Name(), "chats", chat.Name(), "run-state.json")
+			var state struct {
+				Inference struct {
+					Source string `json:"source"`
+				} `json:"inference"`
+			}
+			if err := readJSON(path, &state); err != nil {
+				continue
+			}
+			if state.Inference.Source != "byok" {
+				continue
+			}
+			problems = append(problems, Problem{
+				Kind:    "byok-chat",
+				Path:    chat.Name(),
+				Fixable: false,
+				Detail:  "BYOK chats cannot be resumed from another account",
+			})
+		}
+	}
+	return problems
 }
 
 func readJSON(path string, v any) error {

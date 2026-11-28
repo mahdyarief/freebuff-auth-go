@@ -313,7 +313,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 - ☑ **T6e Kolom Bucks di `list`** (D5): fetch paralel maks 4, timeout 4 s/akun dan 6 s total, cache TTL dari `config.json credits.ttl_seconds`, `--no-credits` / `credits.in_list=false` tanpa network, `--refresh` abaikan cache, catatan shared-device dicetak di bawah tabel, field `credits` di JSON. `internal/config` membaca/menulis `config.json` (atomic 0600). Flag global `--json`/`--no-color` kini diterima di posisi mana pun sebelum `--`. E2E J14 menyusul di T8b.
 - ☑ **T7 Picker dan tabel** (row model agy-auth, tombol `r`/`d`/`c`, kolom sesi berjalan, kolom Bucks dari cache). `switch` tanpa argumen interaktif; tabel menampilkan nama, `[active]`, `[running]`, dan `Bucks` dari cache (tanpa network); `c` me-refresh saldo satu baris.
 - ☑ **T8 `freebuff-switch`** (`--run`, `--no-activate`). `switch [--run] [--no-activate] [Q] [-- ARGS]`: `--run` menjalankan Freebuff setelah switch, `--no-activate` memilih lalu menjalankan tanpa mengubah `active` (aman paralel). Picker interaktif tanpa argumen sudah ada.
-- ◐ **T8b E2E dasar** `e2e/` (binary asli + fake Freebuff + fakeapi, semua di `t.TempDir()`): hijau untuk **J2, J3, J4, J5, J14, J16** (login terisolasi, rename + collision, 2 run paralel + sessions + registry tidak berubah, switch saat berjalan, kolom Bucks 42/0/!auth, token tidak bocor & credentials utuh). J1 (fixture Rust v0.2.0: round-trip byte-identik + hanya key v1 + toleran field tak dikenal + `list --json` urutan/created_at benar + `switch` tidak menghilangkan data) ikut hijau. Belum: J6–J13 (history). `make e2e`.
+- ☑ **T8b E2E dasar** `e2e/` (binary asli + fake Freebuff + fakeapi, semua di `t.TempDir()`): **J1–J16 hijau** (`make e2e`). J1 fixture Rust v0.2.0; J2 login terisolasi; J3 rename + collision; J4/J5 2 run paralel + sessions + switch saat berjalan; J6/J13 enable tanpa kehilangan chat; J7–J9 resume lintas akun + akun baru; J10 disable; J11 mode sync + fallback; J12 kredensial utuh + tolak remove/enable saat berjalan; J14/J15 kolom Bucks, cache offline dan `--no-credits`; J16 token tidak bocor. Plus `TestC1_UsageFallback` dan `TestC2b_BareContinueRefusesBusyChat`.
 
 ### Fase 2: Shared history
 
@@ -327,7 +327,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 
 - ☑ **T13 Harness:** `internal/harness` — lint arsitektur (`history`/`credits` ↛ `registry`/`tokenstore`), secret scan (pola kredensial nyata; fixture `fake-*` lolos), docs check, larangan path home asli di `_test.go`. `TestRepositoryPassesHarness` menjalankan semuanya atas repo, plus `make harness`.
 - ☑ **T14 Docs:** README ditulis ulang (migrasi dari Rust, run paralel, shared history + catatan privasi korelasi, rename, saldo + catatan privasi, daftar perintah), ADR-0001/0002/0003/0004/0005 lengkap, `docs/internals/README.md` ada.
-- ◐ **T15 Release:** siap tapi belum dirilis. `scripts/release-build.sh` (6 target, CGO off, `-trimpath`, ldflags Version/Commit/Date, tar.gz/zip, `checksums.txt`), `version`/`--version`/`-V`, npm: `freebuff-auth` + 6 paket `freebuff-auth-<os>-<arch>` (optionalDependencies, tanpa postinstall), `.github/workflows/release.yml` (tag `v*` → test 3 OS → GitHub Release → npm `--provenance`), `make release-check` hijau lokal termasuk `npm publish --dry-run`. Sisa: user membuat secret `NPM_TOKEN`, push, dan tag (butuh izin user). Lihat `docs/RELEASING.md`.
+- ☑ **T15 Release (v0.1.0 dan v0.1.1 sudah dirilis):** `scripts/release-build.sh` (6 target, CGO off, `-trimpath`, ldflags Version/Commit/Date, tar.gz/zip, `checksums.txt`), `version`/`--version`/`-V`, npm satu paket universal `freebuff-auth` (binary per platform dibundel, tanpa `postinstall`, tanpa `optionalDependencies`), `.github/workflows/release.yml` (tag `v*` → test 3 OS → GitHub Release → npm publish dengan trusted publishing/OIDC, tanpa `NPM_TOKEN`). Rilis berikutnya (v0.1.2) tetap butuh izin user untuk push/tag. Lihat `docs/RELEASING.md`.
 - ☐ **T16 Uji manual nyata** (M1–M6) di salinan profil (butuh izin user).
 
 ## Verifikasi
@@ -373,16 +373,16 @@ Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (bebera
 
 ## Acceptance criteria
 
-- [ ] Fase R selesai; `make verify` gagal bila ada paket tanpa test atau path home asli.
-- [ ] `accounts.json` kompatibel dua arah dengan Rust v0.2.0 (J1, J10).
+- [x] Fase R selesai; `make verify` gagal bila ada paket tanpa test atau path home asli.
+- [x] `accounts.json` kompatibel dua arah dengan Rust v0.2.0 (`TestJ1_RustGoldenRegistry`, `TestJ10_DisableRollsBack`).
 - [ ] Semua perintah Rust ada dengan output setara (golden).
 - [ ] Windows, Linux, macOS (CI); `freebuff.exe` terdeteksi; keychain sesuai T0.
-- [ ] `run -a` paralel tanpa mengubah state global (J4, J5, M1).
-- [ ] `rename` bekerja di CLI dan picker, dengan collision ditolak (J3, M5).
-- [ ] Shared history: enable tanpa kehilangan chat (J6, J13); terlihat dan bisa di-resume lintas akun (J7–J9, M2, M3); disable mengembalikan data (J10); mode sync setara (J11).
-- [ ] Paket history tidak menyentuh kredensial (J12 + lint).
-- [ ] `list` menampilkan kolom Bucks per akun, toleran terhadap gagal/timeout/401, dengan `--no-credits` tanpa network; `credits` menampilkan detail (J14–J16, M6).
-- [ ] Request saldo hanya GET tanpa header sesi, dan token tidak pernah bocor (J16 + test header fakeapi).
+- [x] `run -a` paralel tanpa mengubah state global (`TestJ4_J5_ParallelRunsAndSwitch`, `TestJ8_ParallelRunsInSharedMode`; M1 belum).
+- [x] `rename` bekerja di CLI dan picker, dengan collision ditolak (`TestJ3_RenameAndCollision`; M5 belum).
+- [x] Shared history: enable tanpa kehilangan chat (`TestJ6_EnableSharedHistory`, `TestJ13_CrashDuringMigration`); terlihat dan bisa di-resume lintas akun (`TestJ7_ResumeAcrossAccounts`, `TestJ8_ParallelRunsInSharedMode`, `TestJ9_NewAccountInheritsHistory`; M2/M3 belum); disable mengembalikan data (`TestJ10_DisableRollsBack`); mode sync setara (`TestJ11_SyncMode`, `TestJ11_FallbackWhenLinksUnavailable`).
+- [x] Paket history tidak menyentuh kredensial (`TestJ12_SecurityBoundaries` + lint harness).
+- [x] `list` menampilkan kolom Bucks per akun, toleran terhadap gagal/timeout/401, dengan `--no-credits` tanpa network; `credits` menampilkan detail (`TestJ14_J16_BucksColumnAndTokenSafety`, `TestJ15_CacheAndOffline`; M6 belum).
+- [x] Request saldo hanya GET tanpa header sesi, dan token tidak pernah bocor (`TestJ16` di `TestJ14_J16_BucksColumnAndTokenSafety`, `TestFetch_FallsBackToUsageWhenSessionMissing`).
 - [ ] `make verify-full` hijau di CI 3 OS, dengan output asli dilampirkan.
 
 ## Rollback

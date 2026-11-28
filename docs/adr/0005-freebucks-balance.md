@@ -33,6 +33,14 @@ Further facts from the client source:
 
 1. Read the balance from `GET /api/v1/freebuff/session` and use the `freebucks` field.
    `POST /api/v1/usage` is only a fallback (`--source usage`) for 404/405.
+   - `--source auto` (default) tries the session endpoint first and falls back on
+     404/405. `--source session` never falls back; `--source usage` never calls the
+     session endpoint.
+   - The fallback body is `{"fingerprintId":"cli-usage","authToken":<token>}` and it is
+     the only place the token travels: no header, no URL, no log line.
+   - Mapping: `remainingBalance` becomes the headline balance and `next_quota_reset`
+     becomes `daily.reset_at`. Other legacy fields are ignored, so the display shows
+     `n/a` for the daily pool and wallet it cannot see.
 2. Send a minimal, read-only request:
    - Headers: `Authorization`, `x-fb-timezone` (when a named IANA zone is known), `Accept`,
      `User-Agent: freebuff-auth/<version>`.

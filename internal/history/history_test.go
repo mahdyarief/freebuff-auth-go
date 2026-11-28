@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/config"
 	"github.com/mahdyarief/freebuff-auth-go/internal/fsx"
@@ -322,6 +323,45 @@ func TestDoctor_FindsAndFixesUnlinkedProfile(t *testing.T) {
 	}
 }
 
+func TestDoctor_FlagsBYOKChats(t *testing.T) {
+	home := t.TempDir()
+	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1", "chat-2")
+	if err := Enable(home, EnableOptions{Profiles: []Profile{p1}}); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+
+	l := Layout{Home: home}
+	byok := filepath.Join(l.SharedProjects(), "proj", "chats", "chat-2", "run-state.json")
+	state := map[string]any{
+		"sessionState": "idle",
+		"inference":    map[string]any{"source": "byok", "model": "secret-model"},
+	}
+	data, _ := json.Marshal(state)
+	if err := os.WriteFile(byok, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	problems, err := Doctor(home, []Profile{p1}, false)
+	if err != nil {
+		t.Fatalf("doctor: %v", err)
+	}
+	var byokCount int
+	for _, p := range problems {
+		if p.Kind == "byok-chat" {
+			byokCount++
+			if p.Path != "chat-2" {
+				t.Fatalf("unexpected chat flagged: %+v", p)
+			}
+			if strings.Contains(p.Detail, "secret-model") {
+				t.Fatal("doctor must not report other inference fields")
+			}
+		}
+	}
+	if byokCount != 1 {
+		t.Fatalf("expected exactly the BYOK chat to be flagged, got %d (%+v)", byokCount, problems)
+	}
+}
+
 func TestExport_SkipsLogFile(t *testing.T) {
 	home := t.TempDir()
 	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1")
@@ -353,6 +393,96 @@ func TestStatusOf_OffByDefault(t *testing.T) {
 	}
 	if st.Mode != config.HistoryOff {
 		t.Fatalf("expected off, got %q", st.Mode)
+	}
+}
+
+func TestEnable_SyncModeCopiesInsteadOfLinking(t *testing.T) {
+	home := t.TempDir()
+	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1")
+	p2 := makeProfile(t, filepath.Join(home, "profiles", "k2"), "chat-2")
+
+	if err := Enable(home, EnableOptions{Profiles: []Profile{p1, p2}, Mode: config.HistorySync}); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mode() != config.HistorySync {
+		t.Fatalf("expected sync mode, got %q", cfg.Mode())
+	}
+	for _, p := range []Profile{p1, p2} {
+		if fsx.IsLink(filepath.Join(p.Dir, "projects")) {
+			t.Fatalf("%s should not be linked in sync mode", p.Dir)
+		}
+		for _, chat := range []string{"chat-1", "chat-2"} {
+			if _, err := os.Stat(filepath.Join(p.Dir, "projects", "proj", "chats", chat)); err != nil {
+				t.Fatalf("%s missing chat %s: %v", p.Dir, chat, err)
+			}
+		}
+	}
+}
+
+func TestEnable_FallsBackToSyncWhenLinksUnavailable(t *testing.T) {
+	t.Setenv("FREEBUFF_AUTH_SANDBOX", t.TempDir())
+	t.Setenv("FREEBUFF_AUTH_TEST_NO_LINKS", "1")
+
+	home := t.TempDir()
+	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1")
+
+	if err := Enable(home, EnableOptions{Profiles: []Profile{p1}}); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mode() != config.HistorySync {
+		t.Fatalf("expected the sync fallback, got %q", cfg.Mode())
+	}
+	if fsx.IsLink(filepath.Join(p1.Dir, "projects")) {
+		t.Fatal("projects/ must be a real copy after the fallback")
+	}
+	if _, err := os.Stat(filepath.Join(p1.Dir, "projects", "proj", "chats", "chat-1")); err != nil {
+		t.Fatalf("the fallback must still expose the chats: %v", err)
+	}
+	if !(Layout{Home: home}).FallbackUsed() {
+		t.Fatal("the fallback should be recorded in .migration.json")
+	}
+}
+
+func TestSyncOut_ParksTheLosingCopy(t *testing.T) {
+	home := t.TempDir()
+	p1 := makeProfile(t, filepath.Join(home, "profiles", "k1"), "chat-1")
+	p2 := makeProfile(t, filepath.Join(home, "profiles", "k2"), "chat-2")
+	if err := Enable(home, EnableOptions{Profiles: []Profile{p1, p2}, Mode: config.HistorySync}); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+
+	// The store holds a newer version of chat-1 than profile k1 does.
+	l := Layout{Home: home}
+	stored := filepath.Join(l.SharedProjects(), "proj", "chats", "chat-1")
+	if err := os.WriteFile(filepath.Join(stored, "chat-messages.json"), []byte(`[{"role":"user","content":"new"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(p1.Dir, "projects", "proj", "chats", "chat-1")
+	old := time.Now().Add(-time.Hour)
+	for _, name := range []string{"run-state.json", "chat-messages.json"} {
+		if err := os.Chtimes(filepath.Join(local, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := l.SyncOut(p1); err != nil {
+		t.Fatalf("sync out: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(stored, "chat-messages.json")); err != nil || !strings.Contains(string(data), "new") {
+		t.Fatalf("the newer copy should win, got %s (%v)", data, err)
+	}
+	parked, err := filepath.Glob(filepath.Join(l.Shared(), "conflicts", "chat-1*"))
+	if err != nil || len(parked) == 0 {
+		t.Fatalf("the losing copy must be kept aside, got %v (%v)", parked, err)
 	}
 }
 

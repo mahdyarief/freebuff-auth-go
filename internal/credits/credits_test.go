@@ -138,6 +138,81 @@ func TestFetch_Timeout(t *testing.T) {
 	}
 }
 
+func TestFetch_FallsBackToUsageWhenSessionMissing(t *testing.T) {
+	srv := fakeapi.New()
+	defer srv.Close()
+	srv.SetMode(fakeapi.ModeSession404)
+	srv.SetBalance("token-usage", 21)
+
+	client := New(srv.URL())
+	snap, err := client.Fetch(context.Background(), "token-usage")
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if v, ok := snap.Total(); !ok || v != 21 {
+		t.Fatalf("expected the usage balance 21, got %v/%v", v, ok)
+	}
+	if snap.Daily == nil || snap.Daily.ResetAt == "" {
+		t.Fatalf("next_quota_reset should become the daily reset: %+v", snap.Daily)
+	}
+
+	var sawUsage bool
+	for _, req := range srv.Requests() {
+		if strings.Contains(req.Query, "token-usage") || strings.Contains(req.Path, "token-usage") {
+			t.Fatal("the token leaked into the URL")
+		}
+		if req.Header.Get("Authorization") == "Bearer token-usage" && req.Path == UsagePath {
+			t.Fatal("the fallback must not send the token in a header")
+		}
+		if req.Path == UsagePath {
+			sawUsage = true
+			if req.Method != http.MethodPost {
+				t.Fatalf("usage fallback should POST, got %s", req.Method)
+			}
+			if !strings.Contains(req.Body, `"fingerprintId":"cli-usage"`) {
+				t.Fatalf("unexpected usage body: %s", req.Body)
+			}
+			if !strings.Contains(req.Body, `"authToken":"token-usage"`) {
+				t.Fatalf("the token should travel in the body: %s", req.Body)
+			}
+		}
+	}
+	if !sawUsage {
+		t.Fatal("the usage endpoint was never called")
+	}
+}
+
+func TestFetch_SourceControlsTheEndpoint(t *testing.T) {
+	srv := fakeapi.New()
+	defer srv.Close()
+	srv.SetMode(fakeapi.ModeSession404)
+	srv.SetBalance("token-src", 5)
+
+	// session only: no fallback, the endpoint is reported as unsupported.
+	sessionOnly := New(srv.URL())
+	sessionOnly.Source = SourceSession
+	if _, err := sessionOnly.Fetch(context.Background(), "token-src"); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported, got %v", err)
+	}
+
+	// usage only: never touches the session endpoint.
+	before := len(srv.Requests())
+	usageOnly := New(srv.URL())
+	usageOnly.Source = SourceUsage
+	snap, err := usageOnly.Fetch(context.Background(), "token-src")
+	if err != nil {
+		t.Fatalf("usage source: %v", err)
+	}
+	if v, ok := snap.Total(); !ok || v != 5 {
+		t.Fatalf("expected 5, got %v/%v", v, ok)
+	}
+	for _, req := range srv.Requests()[before:] {
+		if req.Path == SessionPath {
+			t.Fatal("consuming the usage source must not call the session endpoint")
+		}
+	}
+}
+
 func TestFormat(t *testing.T) {
 	bal := 42.0
 	fresh := &Snapshot{Available: true, Balance: &bal}

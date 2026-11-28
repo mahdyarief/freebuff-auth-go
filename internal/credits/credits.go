@@ -7,6 +7,7 @@
 package credits
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,38 @@ const DefaultBaseURL = "https://codebuff.com"
 
 // SessionPath is the balance endpoint.
 const SessionPath = "/api/v1/freebuff/session"
+
+// UsagePath is the fallback endpoint used when the session endpoint is missing.
+const UsagePath = "/api/v1/usage"
+
+// UsageFingerprint is the fingerprint the fallback body must carry.
+const UsageFingerprint = "cli-usage"
+
+// Source selects which endpoint is used.
+type Source string
+
+const (
+	// SourceAuto tries the session endpoint and falls back to usage.
+	SourceAuto Source = "auto"
+	// SourceSession only uses the session endpoint.
+	SourceSession Source = "session"
+	// SourceUsage only uses the usage endpoint.
+	SourceUsage Source = "usage"
+)
+
+// ParseSource validates a --source value, defaulting to auto.
+func ParseSource(v string) (Source, error) {
+	switch Source(v) {
+	case "", SourceAuto:
+		return SourceAuto, nil
+	case SourceSession:
+		return SourceSession, nil
+	case SourceUsage:
+		return SourceUsage, nil
+	default:
+		return "", fmt.Errorf("unknown balance source %q", v)
+	}
+}
 
 // MaxBodyBytes caps how much of the response we read.
 const MaxBodyBytes int64 = 1 << 20
@@ -156,6 +189,8 @@ type Client struct {
 	Now      func() time.Time
 	// UserAgent identifies freebuff-auth to the server.
 	UserAgent string
+	// Source selects the endpoint; empty behaves like SourceAuto.
+	Source Source
 }
 
 // New returns a client with defaults applied.
@@ -183,11 +218,30 @@ func BaseURLFromEnv(getenv func(string) string) string {
 	return DefaultBaseURL
 }
 
-// Fetch reads the balance for token. Only a plain GET is ever issued.
+// Fetch reads the balance for token, following the configured source.
 func (c *Client) Fetch(ctx context.Context, token string) (*Snapshot, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, ErrAuth
 	}
+	source := c.Source
+	if source == "" {
+		source = SourceAuto
+	}
+
+	if source != SourceUsage {
+		snap, err := c.fetchSession(ctx, token)
+		if err == nil || source == SourceSession {
+			return snap, err
+		}
+		if !errors.Is(err, ErrUnsupported) {
+			return nil, err
+		}
+	}
+	return c.fetchUsage(ctx, token)
+}
+
+// fetchSession reads the main balance endpoint with a plain GET.
+func (c *Client) fetchSession(ctx context.Context, token string) (*Snapshot, error) {
 	if c.HTTP == nil {
 		c.HTTP = &http.Client{}
 	}
@@ -240,6 +294,101 @@ func (c *Client) Fetch(ctx context.Context, token string) (*Snapshot, error) {
 		now = c.Now()
 	}
 	snap.FetchedAt = now.UTC()
+	return snap, nil
+}
+
+// fetchUsage reads the fallback endpoint. The token travels only in the request
+// body, never in the URL, a header or a log line (ADR 0005).
+func (c *Client) fetchUsage(ctx context.Context, token string) (*Snapshot, error) {
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{}
+	}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	payload, err := json.Marshal(map[string]string{
+		"fingerprintId": UsageFingerprint,
+		"authToken":     token,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
+	}
+	endpoint := strings.TrimRight(c.BaseURL, "/") + UsagePath
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	if c.Timezone != "" {
+		req.Header.Set("x-fb-timezone", c.Timezone)
+	}
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, ErrAuth
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed:
+		return nil, ErrUnsupported
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		return nil, fmt.Errorf("%w: status %d", ErrNetwork, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading body: %v", ErrNetwork, err)
+	}
+	snap, err := ParseUsage(body)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if c.Now != nil {
+		now = c.Now()
+	}
+	snap.FetchedAt = now.UTC()
+	return snap, nil
+}
+
+// ParseUsage maps the fallback response onto a Snapshot: remainingBalance is the
+// headline balance and next_quota_reset the daily reset time.
+func ParseUsage(data []byte) (*Snapshot, error) {
+	var wire struct {
+		RemainingBalance *float64 `json:"remainingBalance"`
+		RemainingSnake   *float64 `json:"remaining_balance"`
+		NextQuotaReset   string   `json:"next_quota_reset"`
+		NextQuotaCamel   string   `json:"nextQuotaReset"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return nil, fmt.Errorf("credits: parsing usage response: %w", err)
+	}
+	balance := wire.RemainingBalance
+	if balance == nil {
+		balance = wire.RemainingSnake
+	}
+	if balance == nil {
+		return &Snapshot{Available: false}, nil
+	}
+	snap := &Snapshot{Available: true, Balance: balance}
+	reset := wire.NextQuotaReset
+	if reset == "" {
+		reset = wire.NextQuotaCamel
+	}
+	if reset != "" {
+		snap.Daily = &Window{ResetAt: reset}
+	}
 	return snap, nil
 }
 

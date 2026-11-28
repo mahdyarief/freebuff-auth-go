@@ -161,11 +161,13 @@ func (e *env) reports() []report {
 }
 
 type report struct {
-	PID       int      `json:"pid"`
-	ConfigDir string   `json:"config_dir"`
-	UserID    string   `json:"user_id"`
-	Args      []string `json:"args"`
-	ExitCode  int      `json:"exit_code"`
+	PID            int      `json:"pid"`
+	ConfigDir      string   `json:"config_dir"`
+	UserID         string   `json:"user_id"`
+	Args           []string `json:"args"`
+	ExitCode       int      `json:"exit_code"`
+	ChatID         string   `json:"chat_id"`
+	TraceSessionID *string  `json:"trace_session_id"`
 }
 
 // J2: login through the fake Freebuff registers an isolated, active account.

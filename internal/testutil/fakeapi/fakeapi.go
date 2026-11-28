@@ -5,6 +5,7 @@ package fakeapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,14 +22,19 @@ const (
 	ModeShapeOld     Mode = "shape-old"
 	ModeShapeMissing Mode = "shape-missing"
 	ModeSharedNote   Mode = "shared-note"
+	// ModeSession404 makes the session endpoint answer 404 so the usage
+	// fallback is exercised.
+	ModeSession404 Mode = "session-404"
 )
 
-// Request is one recorded call.
+// Request is one recorded call. Body holds the request payload so tests can
+// prove a token never travels in the URL.
 type Request struct {
 	Method string
 	Path   string
 	Query  string
 	Header http.Header
+	Body   string
 }
 
 // Server is a fake balance endpoint.
@@ -81,19 +87,58 @@ func (s *Server) Requests() []Request {
 // URL is the base URL to configure as FREEBUFF_AUTH_API_URL.
 func (s *Server) URL() string { return s.Server.URL }
 
+// handleUsage answers the fallback endpoint. The token arrives in the body and
+// unknown tokens are rejected, so tests can prove it was actually sent.
+func (s *Server) handleUsage(w http.ResponseWriter, body []byte) {
+	var payload struct {
+		FingerprintID string `json:"fingerprintId"`
+		AuthToken     string `json:"authToken"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.AuthToken == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	s.mu.Lock()
+	balance, known := s.balances[payload.AuthToken]
+	s.mu.Unlock()
+	if !known {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"remainingBalance": balance,
+		"next_quota_reset": "2026-12-01T00:00:00Z",
+	})
+}
+
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  r.URL.RawQuery,
 		Header: r.Header.Clone(),
+		Body:   string(body),
 	})
 	mode := s.mode
 	s.mu.Unlock()
 
 	if mode == ModeSlow {
 		time.Sleep(2 * time.Second)
+	}
+
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/usage" {
+		s.handleUsage(w, body)
+		return
+	}
+
+	if mode == ModeSession404 && r.URL.Path == "/api/v1/freebuff/session" {
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
 
 	if r.Method != http.MethodGet || r.URL.Path != "/api/v1/freebuff/session" {
@@ -111,18 +156,18 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body any
+	var payload any
 	switch mode {
 	case ModeShapeMissing:
-		body = map[string]any{"user": map[string]any{"id": "u-1"}}
+		payload = map[string]any{"user": map[string]any{"id": "u-1"}}
 	case ModeShapeOld:
-		body = map[string]any{
+		payload = map[string]any{
 			"freebucks": map[string]any{
 				"balance": balance,
 			},
 		}
 	case ModeSharedNote:
-		body = map[string]any{
+		payload = map[string]any{
 			"freebucks": map[string]any{
 				"balance": balance,
 				"daily": map[string]any{
@@ -136,7 +181,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 	default:
-		body = map[string]any{
+		payload = map[string]any{
 			"freebucks": map[string]any{
 				"balance": balance,
 				"daily": map[string]any{
@@ -156,5 +201,5 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(body)
+	_ = json.NewEncoder(w).Encode(payload)
 }

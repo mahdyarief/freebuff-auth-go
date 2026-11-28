@@ -83,14 +83,15 @@ func Commands() []CommandHelp {
 		{Name: "sessions", Group: groupRun, Summary: "Freebuff processes started by freebuff-auth",
 			Examples: []string{"freebuff-auth sessions"}},
 
-		{Name: "credits", Group: groupBucks, Args: "[<query>|--all] [--refresh] [--cached]",
+		{Name: "credits", Group: groupBucks, Args: "[<query>|--all] [--refresh] [--cached] [--source session|usage|auto]",
 			Summary: "Freebucks balance: daily pool, wallet, monthly bonus",
 			Options: [][2]string{
 				{"--all", "Every account"},
 				{"--refresh", "Always ask the server (the default for credits)"},
 				{"--cached", "Show the cached value only (no network)"},
+				{"--source", "session, usage or auto (default: fall back to usage on 404/405)"},
 			},
-			Notes:    []string{"Reads GET /api/v1/freebuff/session with each account's own token, read-only."},
+			Notes:    []string{"Reads GET /api/v1/freebuff/session with each account's own token, read-only. When that endpoint is missing, POST /api/v1/usage carries the token in the body only."},
 			Examples: []string{"freebuff-auth credits", "freebuff-auth credits --all"}},
 
 		{Name: "history", Group: groupHistory, Args: "<status|enable|disable|sync|doctor|export>",

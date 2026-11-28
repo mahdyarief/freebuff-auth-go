@@ -365,6 +365,13 @@ owned by another account before a run, so the SDK starts a fresh trace.
 the feature off. `history export DIR` writes a copy without `log.jsonl`, which is
 the only file that carries a user id.
 
+If the filesystem cannot link (FAT, some network shares), or you ask for it with
+`history enable --mode sync`, every profile keeps a real copy instead: the store
+is merged in before a run and out after it, the newest version of a chat wins,
+and the losing copy is parked under `shared/conflicts/` instead of being thrown
+away. Link mode falls back to this automatically and says so:
+`Shared history is on (sync mode; links unavailable)`.
+
 ## Freebucks balance
 
 The balance comes from `GET /api/v1/freebuff/session` (`freebucks` field), the
@@ -380,6 +387,13 @@ heartbeat, instance or device-signature headers. Values are cached for 60 s in
 | `!auth` | The server rejected the token: log the account in again |
 | `∞` | Quota exempt |
 | `—` | Not fetched yet, or no balance in the response |
+
+If that endpoint answers 404/405 (older or newer server), the balance falls back
+to `POST /api/v1/usage`, which sends `{"fingerprintId":"cli-usage","authToken":…}`
+in the request **body** and reports `remainingBalance`; the token never appears in
+a URL or a log line. The fallback cannot see the daily pool or wallet, so those
+cells show `n/a`. Pick an endpoint explicitly with `credits --source session`,
+`--source usage` or `--source auto` (the default).
 
 ### Bucks and hours
 

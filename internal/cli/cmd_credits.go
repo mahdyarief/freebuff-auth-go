@@ -74,17 +74,32 @@ func (a *App) cmdCredits(mgr *registry.Manager) error {
 	all := false
 	refresh := false
 	cachedOnly := false
-	for _, arg := range a.args[1:] {
-		switch arg {
-		case "--all":
+	source := credits.SourceAuto
+	for i := 0; i < len(a.args[1:]); i++ {
+		arg := a.args[1:][i]
+		switch {
+		case arg == "--all":
 			all = true
-		case "--refresh":
+		case arg == "--refresh":
 			refresh = true
-		case "--cached":
+		case arg == "--cached":
 			cachedOnly = true
+		case arg == "--source" && i+1 < len(a.args[1:]):
+			i++
+			parsed, err := credits.ParseSource(a.args[1+i])
+			if err != nil {
+				return fmt.Errorf("%v\nusage: freebuff-auth credits [<query>|--all] [--refresh] [--cached] [--source session|usage|auto]", err)
+			}
+			source = parsed
+		case strings.HasPrefix(arg, "--source="):
+			parsed, err := credits.ParseSource(strings.TrimPrefix(arg, "--source="))
+			if err != nil {
+				return fmt.Errorf("%v\nusage: freebuff-auth credits [<query>|--all] [--refresh] [--cached] [--source session|usage|auto]", err)
+			}
+			source = parsed
 		default:
 			if strings.HasPrefix(arg, "-") || query != "" {
-				return fmt.Errorf("usage: freebuff-auth credits [<query>|--all] [--refresh] [--cached]")
+				return fmt.Errorf("usage: freebuff-auth credits [<query>|--all] [--refresh] [--cached] [--source session|usage|auto]")
 			}
 			query = arg
 		}
@@ -127,6 +142,7 @@ func (a *App) cmdCredits(mgr *registry.Manager) error {
 	sandbox.RequireLoopback(baseURL)
 
 	client := credits.New(baseURL)
+	client.Source = source
 	if tz := time.Now().Location().String(); tz != "" && tz != "Local" {
 		client.Timezone = tz
 	}

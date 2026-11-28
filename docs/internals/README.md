@@ -9,16 +9,19 @@ internal/cli/               App, CommandSpec, dispatch, cmd_*.go, json_output
 internal/registry/          accounts.json v1: Account/State/Profile, Manager, ReadProfile,
                              Register, ResolveIndex, SyncAccountToLive, lock
 internal/fsx/               Atomic write (temp+fsync+rename), permissions 0600/0700,
-                             link helpers (planned: junction Windows, symlink Unix)
-internal/backup/            Timestamped backups, retention (planned)
-internal/tokenstore/        Keychain per-OS + file fallback (planned)
-internal/freebuff/          ReadProfile validation, binary lookup, Run (planned)
-internal/history/           Shared history store, link/merge/migrate/doctor/export (planned)
+                             IsLink/Link/Unlink (junction Windows, symlink Unix)
+internal/backup/            Timestamped registry, credentials and tree backups + retention
+internal/tokenstore/        Keychain per-OS (Windows Credential Manager, macOS, libsecret)
+                             with the file fallback used by tests
+internal/freebuff/          ReadProfile validation, binary lookup, Run
+internal/history/           Shared history store, link/sync/migrate/doctor/export,
+                             store lock, conflict parking
 internal/runs/              run/<pid>.json session tracking for `run -a` / `sessions`
-internal/credits/           Freebucks balance client, tolerant parser, TTL cache (planned, ADR 0005)
-internal/sandbox/           FREEBUFF_AUTH_SANDBOX guard
-internal/testutil/fakeapi/  httptest server for the balance endpoint (planned)
-internal/harness/           Architecture lint, secret scan, docs check (planned)
+internal/credits/           Freebucks balance client, tolerant parser, TTL cache (ADR 0005)
+internal/sandbox/           FREEBUFF_AUTH_SANDBOX guard (+ Enabled() for test hooks)
+internal/testutil/fakeapi/  httptest server for the balance endpoint
+internal/testutil/fakebuff* Fake Freebuff CLI (login, chats, --continue, reports)
+internal/harness/           Architecture lint, secret scan, docs check
 ```
 
 ## Import direction
@@ -33,9 +36,9 @@ freebuff → tokenstore
 ```
 
 `history` and `credits` **must not** import `tokenstore` or `registry`. This is enforced by the architecture lint
-(harness, planned).
+in `internal/harness`.
 
-## Data layout (planned, shared history enabled)
+## Data layout (shared history enabled)
 
 ```text
 ~/.config/freebuff-auth/
@@ -56,19 +59,32 @@ freebuff → tokenstore
     device-key.json         ← per account (never shared)
     settings.json           ← per account
     analytics-id.json       ← per account
-    projects → junction/symlink to ../../shared/projects
+    projects → junction/symlink to ../../shared/projects   (link mode)
+    projects/                ← real copy of the store           (sync mode)
 ~/.config/manicode/projects → junction/symlink to shared/projects (live dir)
 ```
+
+Sync mode keeps real copies in every profile because the filesystem cannot link.
+It merges in before a run (`SyncIn`) and out afterwards (`SyncOut`), keeping the
+newer of `run-state.json`/`chat-messages.json` and parking the losing copy under
+`shared/conflicts/<chatId>-<ts>/`. Link mode falls back to sync automatically when
+the platform refuses to create a link.
+
+`shared/.lock` serialises the store merge, so parallel `run -a` sessions cannot drop
+each other's chats or prompt history. `.migration.json` records every step of an
+enable/disable so an interrupted migration can be finished by running it again.
 
 Only `projects/` and `message-history.json` are shared. Credentials, device key,
 settings, analytics id, and the Freebuff binary remain per account.
 
-## Freebucks balance (planned, ADR 0005)
+## Freebucks balance (ADR 0005)
 
 - Source: `GET {base}/api/v1/freebuff/session`, field `freebucks`.
   - `base` = `FREEBUFF_AUTH_API_URL`, then `NEXT_PUBLIC_CODEBUFF_APP_URL`, then
     `https://codebuff.com`.
-  - Fallback `POST /api/v1/usage` (legacy credits) only on 404/405.
+  - Fallback `POST /api/v1/usage` (legacy credits) only on 404/405, selected by
+    `--source session|usage|auto` (default `auto`). The token goes in the body only;
+    `remainingBalance` → balance, `next_quota_reset` → daily reset.
 - Request headers: `Authorization: Bearer`, `x-fb-timezone`, `Accept`, `User-Agent`.
   No heartbeat, instance, multi-session, takeover, model or device-signature headers.
   GET only.
@@ -107,8 +123,10 @@ similar, which read under a shared lock where applicable.
 ## Concurrency
 
 - Registry file is locked during writes (`internal/registry/lock_*.go`).
-- Shared history link creation and migration should be guarded by a separate lock or
-  process check so two `history enable` runs don't race.
+- Shared history merges take an exclusive lock on `shared/.lock`
+  (`internal/history/lock_*.go`), so parallel runs cannot lose data.
+- `history enable`/`disable` refuse to run while any session is recorded in
+  `internal/runs`, so a migration never races a live Freebuff.
 - `freebuff` process check before `history enable` uses process enumeration
   (`github.com/sevlyar/go-daemon` or platform-specific).
 

@@ -35,7 +35,14 @@ Two modes:
 2. **Sync mode (fallback).** For filesystems that don't support links (FAT, some network shares):
    two-way merge per `chatId` before `run`/`switch` and after `freebuff` exits. For the same
    `chatId`, the winner is the file with the newer `run-state.json`/`chat-messages.json` mtime,
-   and the loser is backed up.
+   and the loser is backed up under `shared/conflicts/<chatId>-<ts>/`.
+
+Link mode falls back to sync mode automatically when the platform cannot create the link
+(EPERM/ENOTSUP on Unix, ERROR_PRIVILEGE_NOT_HELD/ERROR_NOT_SUPPORTED on Windows). The fallback is
+recorded as `fallback:sync` in `shared/.migration.json` and reported by `history enable` as
+`Shared history is on (sync mode; links unavailable)`. Both modes serialise the shared-store
+merge with an exclusive lock (`shared/.lock`), because parallel `run -a` sessions merge into the
+same store.
 
 **Allowlist (not denylist):** only `projects/` and `message-history.json` are shared.
 `credentials.json`, `device-key.json`, `settings.json`, `analytics-id.json`, and the Freebuff
@@ -79,6 +86,12 @@ settings, analytics id). `projects/` in each profile and the live dir become lin
 ## Consequences
 
 - Shared history is opt-in and reversible; `history disable` restores per-profile directories.
+- Sync mode never links: every profile holds a real copy that is merged in before a run and out
+  after it, so a platform without links still shares history (at the cost of copies).
+- A chat changed in two places keeps the newest version in the store and parks the other one under
+  `shared/conflicts/`, so no conversation is silently dropped.
+- Re-running `history enable` in the same mode with every profile linked is a no-op; it does not
+  rewrite the store, the backups or `.migration.json`.
 - The shared store lives under the auth home, not under any profile, so it outlives individual
   profiles and is easy to back up.
 - `message-history.json` uses merge (not link) on Windows because file symlinks require special

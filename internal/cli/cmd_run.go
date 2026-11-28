@@ -3,10 +3,13 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/mahdyarief/freebuff-auth-go/internal/config"
 	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
+	"github.com/mahdyarief/freebuff-auth-go/internal/history"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
 )
@@ -83,6 +86,15 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 	if err := historyPreRun(mgr, acc); err != nil {
 		return err
 	}
+
+	// In shared mode a bare --continue is ambiguous: Freebuff would pick whichever
+	// chat was written last, possibly one another session is holding. Resolve it
+	// here so the busy-chat guard can see the id.
+	if resolved, err := resolveContinueChat(mgr, freebuffArgs); err != nil {
+		return err
+	} else {
+		freebuffArgs = resolved
+	}
 	startedAt := time.Now()
 
 	// Record the run before exec so sessions can see it.
@@ -131,6 +143,46 @@ func continuedChatID(args []string) string {
 		}
 	}
 	return ""
+}
+
+// resolveContinueChat rewrites a bare `--continue` into `--continue <id>` when
+// shared history is on, matching how Freebuff itself would choose the chat but
+// making the choice visible to the concurrency guard. Anything else is returned
+// unchanged, including an explicit id.
+func resolveContinueChat(mgr *registry.Manager, args []string) ([]string, error) {
+	cfg, err := config.Load(mgr.Root)
+	if err != nil {
+		return args, err
+	}
+	if cfg.Mode() == config.HistoryOff {
+		return args, nil
+	}
+
+	for i, arg := range args {
+		if arg != "--continue" {
+			continue
+		}
+		// An explicit id, or a flag, means this is not the bare form.
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			return args, nil
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return args, nil
+		}
+		id, err := history.Layout{Home: mgr.Root}.MostRecentChat(filepath.Base(cwd))
+		if err != nil {
+			return args, err
+		}
+		if id == "" {
+			return args, nil
+		}
+		resolved := make([]string, 0, len(args)+1)
+		resolved = append(resolved, args[:i+1]...)
+		resolved = append(resolved, id)
+		return append(resolved, args[i+1:]...), nil
+	}
+	return args, nil
 }
 
 // ensureChatUnused rejects resuming a chat that another live session holds,

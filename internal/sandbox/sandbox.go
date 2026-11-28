@@ -92,6 +92,12 @@ func Guard() {
 	return
 }
 
+// Enabled reports whether the process runs inside the test sandbox. Test-only
+// hooks must check this so they can never fire on a real installation.
+func Enabled() bool {
+	return os.Getenv("FREEBUFF_AUTH_SANDBOX") != ""
+}
+
 // RequireLoopback exits with the sandbox violation code when a sandboxed run
 // would talk to a non-loopback host. Outside a sandbox it does nothing.
 func RequireLoopback(baseURL string) {

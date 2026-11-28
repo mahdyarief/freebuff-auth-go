@@ -147,7 +147,11 @@ func (a *App) historyEnable(mgr *registry.Manager, state *registry.State, profil
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"history": st})
 	}
-	ui.Out.Success("Shared history is on %s", ui.Out.Dim("("+string(st.Mode)+" mode)"))
+	if (history.Layout{Home: mgr.Root}).FallbackUsed() {
+		ui.Out.Success("Shared history is on %s", ui.Out.Dim("(sync mode; links unavailable)"))
+	} else {
+		ui.Out.Success("Shared history is on %s", ui.Out.Dim("("+string(st.Mode)+" mode)"))
+	}
 	ui.Out.KV(
 		[2]string{"Chats", fmt.Sprint(st.SharedChats)},
 		[2]string{"Profiles", fmt.Sprintf("%d linked", st.LinkedProfiles)},

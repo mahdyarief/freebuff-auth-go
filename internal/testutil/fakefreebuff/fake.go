@@ -78,59 +78,66 @@ func envOr(key, fallback string) string {
 
 // Report is what the fake records for every invocation.
 type Report struct {
-	PID       int      `json:"pid"`
-	ConfigDir string   `json:"config_dir"`
-	UserID    string   `json:"user_id"`
-	Args      []string `json:"args"`
-	ExitCode  int      `json:"exit_code"`
+	PID            int      `json:"pid"`
+	ConfigDir      string   `json:"config_dir"`
+	UserID         string   `json:"user_id"`
+	Args           []string `json:"args"`
+	ExitCode       int      `json:"exit_code"`
+	ChatID         string   `json:"chat_id,omitempty"`
+	TraceSessionID *string  `json:"trace_session_id,omitempty"`
 }
 
-// Main runs the fake CLI and returns the process exit code.
+// Main runs the fake CLI and returns the process exit code. Exactly one report
+// is written per invocation, carrying whatever chat the run resolved.
 func Main(args []string, cfg Config, stdout, stderr io.Writer) int {
-	code := dispatch(args, cfg, stdout, stderr)
+	code, chatDir, trace := dispatch(args, cfg, stdout, stderr)
 	if cfg.ExitCode != 0 {
 		code = cfg.ExitCode
 	}
-	if err := writeReport(cfg, args, code); err != nil {
+	if err := writeReport(cfg, args, code, chatDir, trace); err != nil {
 		fmt.Fprintf(stderr, "fakefreebuff: writing report: %v\n", err)
 	}
 	return code
 }
 
-func dispatch(args []string, cfg Config, stdout, stderr io.Writer) int {
+// dispatch runs the requested mode and reports the chat it used, if any. A
+// non-nil trace means the run resumed a chat, so its trace session id (possibly
+// empty after a history pre-hook) is recorded in the report.
+func dispatch(args []string, cfg Config, stdout, stderr io.Writer) (code int, chatDir string, trace *string) {
 	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
-		return 1
+		return 1, "", nil
 	}
 	switch {
 	case len(args) > 0 && args[0] == "login":
 		if err := login(cfg); err != nil {
 			fmt.Fprintf(stderr, "fakefreebuff: login: %v\n", err)
-			return 1
+			return 1, "", nil
 		}
 		fmt.Fprintf(stdout, "Logged in as %s\n", cfg.Email)
-		return 0
+		return 0, "", nil
 	case len(args) > 0 && args[0] == "--continue":
 		id := ""
 		if len(args) > 1 {
 			id = args[1]
 		}
-		traceID, err := continueChat(cfg, id, args)
+		traceID, dir, err := continueChat(cfg, id, args)
 		if err != nil {
 			fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
-			return ExitNoChat
+			return ExitNoChat, "", nil
 		}
 		fmt.Fprintf(stdout, "traceSessionId=%s\n", traceID)
-		return 0
+		return 0, dir, &traceID
 	default:
-		if _, err := newChat(cfg, args); err != nil {
+		dir, err := newChat(cfg, args)
+		if err != nil {
 			fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
-			return 1
+			return 1, "", nil
 		}
 		if cfg.Sleep > 0 {
 			time.Sleep(cfg.Sleep)
 		}
-		return 0
+		return 0, dir, nil
 	}
 }
 
@@ -229,23 +236,24 @@ type Message struct {
 }
 
 // continueChat resumes an existing chat, appending a message, and returns the
-// traceSessionId it read from run-state.json (empty when the field is absent).
-func continueChat(cfg Config, id string, args []string) (string, error) {
+// traceSessionId it read from run-state.json, the resolved chat directory, and
+// any error.
+func continueChat(cfg Config, id string, args []string) (string, string, error) {
 	dir, err := findChat(cfg.ConfigDir, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	var runState struct {
 		TraceSessionID string `json:"traceSessionId"`
 	}
 	if err := readJSON(filepath.Join(dir, "run-state.json"), &runState); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	var messages []Message
 	if err := readJSON(filepath.Join(dir, "chat-messages.json"), &messages); err != nil && !os.IsNotExist(err) {
-		return "", err
+		return "", "", err
 	}
 	prompt := strings.Join(args, " ")
 	if prompt == "" {
@@ -253,12 +261,12 @@ func continueChat(cfg Config, id string, args []string) (string, error) {
 	}
 	messages = append(messages, Message{Role: "user", Content: prompt})
 	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if cfg.Sleep > 0 {
 		time.Sleep(cfg.Sleep)
 	}
-	return runState.TraceSessionID, nil
+	return runState.TraceSessionID, dir, nil
 }
 
 // findChat resolves a chat directory by id, or the most recently modified chat
@@ -318,19 +326,28 @@ func appendHistory(configDir, chatID string) error {
 	return writeJSON(path, entries, 0o600)
 }
 
-func writeReport(cfg Config, args []string, code int) error {
+// writeReport records the invocation. chatDir is the chat the run touched (empty
+// for login and failed runs) and trace is non-nil only for `--continue`, where a
+// pointer to the empty string means the pre-hook stripped the trace session id.
+func writeReport(cfg Config, args []string, code int, chatDir string, trace *string) error {
 	if cfg.ReportDir == "" {
 		return nil
 	}
 	if err := os.MkdirAll(cfg.ReportDir, 0o700); err != nil {
 		return err
 	}
+	chatID := ""
+	if chatDir != "" {
+		chatID = filepath.Base(chatDir)
+	}
 	report := Report{
-		PID:       os.Getpid(),
-		ConfigDir: cfg.ConfigDir,
-		UserID:    userIDFromCredentials(cfg.ConfigDir),
-		Args:      args,
-		ExitCode:  code,
+		PID:            os.Getpid(),
+		ConfigDir:      cfg.ConfigDir,
+		UserID:         userIDFromCredentials(cfg.ConfigDir),
+		Args:           args,
+		ExitCode:       code,
+		ChatID:         chatID,
+		TraceSessionID: trace,
 	}
 	path := filepath.Join(cfg.ReportDir, strconv.Itoa(os.Getpid())+".json")
 	return writeJSON(path, report, 0o600)

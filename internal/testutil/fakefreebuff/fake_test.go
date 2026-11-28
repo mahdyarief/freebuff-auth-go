@@ -102,6 +102,26 @@ func TestNewChatCreatesStandardFiles(t *testing.T) {
 	if len(history) != 1 || history[0] != filepath.Base(chats[0]) {
 		t.Fatalf("expected chat id in message-history, got %v", history)
 	}
+
+	// A new chat report now carries the chat id and the initial trace.
+	reports, err := filepath.Glob(filepath.Join(cfg.ReportDir, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 {
+		t.Fatalf("expected 1 report, got %d", len(reports))
+	}
+	var report Report
+	if err := readJSON(reports[0], &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.ChatID != filepath.Base(chats[0]) {
+		t.Fatalf("expected chat id %q in the report, got %q", filepath.Base(chats[0]), report.ChatID)
+	}
+	// Only --continue reports a trace session id.
+	if report.TraceSessionID != nil {
+		t.Fatalf("new chat report should not carry a trace session id, got %q", *report.TraceSessionID)
+	}
 }
 
 func TestContinueByIDPrintsTraceSessionID(t *testing.T) {
@@ -132,6 +152,24 @@ func TestContinueByIDPrintsTraceSessionID(t *testing.T) {
 	}
 	if len(messages) != 2 {
 		t.Fatalf("expected appended message, got %v", messages)
+	}
+
+	reports, err := filepath.Glob(filepath.Join(cfg.ReportDir, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 {
+		t.Fatalf("expected 1 continue report, got %d", len(reports))
+	}
+	var report Report
+	if err := readJSON(reports[0], &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.ChatID != id {
+		t.Fatalf("expected chat id %q in report, got %q", id, report.ChatID)
+	}
+	if report.TraceSessionID == nil || *report.TraceSessionID != runState.TraceSessionID {
+		t.Fatalf("unexpected trace session id in report: %+v", report)
 	}
 }
 
@@ -206,6 +244,27 @@ func TestContinueWithFreshTracePrintsEmptyID(t *testing.T) {
 	if stdout != "traceSessionId=\n" {
 		t.Fatalf("expected empty trace id, got %q", stdout)
 	}
+
+	reports, err := filepath.Glob(filepath.Join(cfg.ReportDir, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 {
+		t.Fatalf("expected 1 report, got %d", len(reports))
+	}
+	var report Report
+	if err := readJSON(reports[0], &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.ChatID != id {
+		t.Fatalf("expected chat id %q in report, got %q", id, report.ChatID)
+	}
+	if report.TraceSessionID == nil {
+		t.Fatalf("expected a trace session id pointer")
+	}
+	if *report.TraceSessionID != "" {
+		t.Fatalf("expected empty trace session id in report, got %q", *report.TraceSessionID)
+	}
 }
 
 func TestReportRecordsInvocation(t *testing.T) {
@@ -241,6 +300,12 @@ func TestReportRecordsInvocation(t *testing.T) {
 	if report.PID != os.Getpid() {
 		t.Fatalf("expected pid %d, got %d", os.Getpid(), report.PID)
 	}
+	if report.ChatID != "" {
+		t.Fatalf("login report should not carry a chat id, got %q", report.ChatID)
+	}
+	if report.TraceSessionID != nil {
+		t.Fatalf("login report should not carry a trace session id, got %+v", report.TraceSessionID)
+	}
 }
 
 func TestExitCodeOverride(t *testing.T) {
@@ -257,6 +322,9 @@ func TestExitCodeOverride(t *testing.T) {
 	}
 	if report.ExitCode != 7 {
 		t.Fatalf("report should record the overridden exit code, got %d", report.ExitCode)
+	}
+	if report.ChatID != "" || report.TraceSessionID != nil {
+		t.Fatalf("FAKE_EXIT login report should not carry chat or trace fields, got %+v", report)
 	}
 }
 
