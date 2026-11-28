@@ -99,14 +99,6 @@ func (a *App) cmdPaths(mgr *registry.Manager) error {
 	return nil
 }
 
-func (a *App) cmdRotate(mgr *registry.Manager) error {
-	return fmt.Errorf("rotate not yet implemented")
-}
-
-func (a *App) cmdRemove(mgr *registry.Manager) error {
-	return fmt.Errorf("remove not yet implemented")
-}
-
 func AccountNumber(state *registry.State, key string) int {
 	for i, acc := range state.Accounts {
 		if acc.Key == key {

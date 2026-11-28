@@ -36,6 +36,27 @@ func TestFile_CreatesBackup(t *testing.T) {
 	}
 }
 
+func TestFile_MissingSourceIsNotAnError(t *testing.T) {
+	dir := t.TempDir()
+	backupsDir := filepath.Join(dir, "backups")
+
+	got, err := File(filepath.Join(dir, "does-not-exist.json"), backupsDir, "registry")
+	if err != nil {
+		t.Fatalf("expected no error for missing source, got %v", err)
+	}
+	if got != "" {
+		t.Fatalf("expected empty backup path, got %q", got)
+	}
+
+	entries, err := os.ReadDir(backupsDir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected no backup files, got %d", len(entries))
+	}
+}
+
 func TestDir_CreatesDirBackup(t *testing.T) {
 	srcDir := t.TempDir()
 	backupsDir := t.TempDir()

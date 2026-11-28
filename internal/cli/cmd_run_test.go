@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
 )
 
 var _ = filepath.Join
@@ -102,5 +104,36 @@ func TestRun_AccountFlagMissingArgument(t *testing.T) {
 	}
 	if err != nil && err.Error() != "usage: freebuff-auth run -a <account> [-- <freebuff-args>]" {
 		t.Fatalf("expected usage error about missing account argument, got: %v", err)
+	}
+}
+
+func TestEnsureChatUnused(t *testing.T) {
+	root, cleanup := setupTestEnvWithAccounts(t, 1)
+	defer cleanup()
+
+	store := runs.NewStore()
+	other := os.Getpid()
+	if err := store.Start("key-a", other, root, "h", "chat-1"); err != nil {
+		t.Fatalf("starting run: %v", err)
+	}
+	defer func() { _ = store.Stop(other) }()
+
+	// A different pid resuming the same chat must be refused.
+	err := ensureChatUnused(store, "chat-1", other+1, false)
+	if err == nil || !strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("expected in-use error, got %v", err)
+	}
+
+	// --force overrides it.
+	if err := ensureChatUnused(store, "chat-1", other+1, true); err != nil {
+		t.Fatalf("force should bypass the check, got %v", err)
+	}
+
+	// A different chat is fine, and so is no --continue at all.
+	if err := ensureChatUnused(store, "chat-2", other+1, false); err != nil {
+		t.Fatalf("unexpected error for other chat: %v", err)
+	}
+	if err := ensureChatUnused(store, "", other+1, false); err != nil {
+		t.Fatalf("unexpected error for empty chat: %v", err)
 	}
 }

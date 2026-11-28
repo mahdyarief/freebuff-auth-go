@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
@@ -11,6 +12,7 @@ import (
 
 func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	accountKey := ""
+	force := false
 	freebuffArgs := []string{}
 
 	for i := 1; i < len(a.args); i++ {
@@ -23,11 +25,15 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			accountKey = a.args[i]
 			continue
 		}
+		if arg == "--force" {
+			force = true
+			continue
+		}
 		if arg == "--" {
 			freebuffArgs = a.args[i+1:]
 			break
 		}
-		return fmt.Errorf("usage: freebuff-auth run [-a <account>] [-- <freebuff-args>]")
+		return fmt.Errorf("usage: freebuff-auth run [-a <account>] [--force] [-- <freebuff-args>]")
 	}
 
 	state, err := mgr.List()
@@ -73,7 +79,14 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	runArgsHash := runs.ArgsHash(freebuffArgs)
 	cwd, _ := os.Getwd()
 	pid := os.Getpid()
-	if err := store.Start(acc.Key, pid, cwd, runArgsHash, ""); err != nil {
+	chatID := continuedChatID(freebuffArgs)
+
+	// Two sessions writing the same chat would overwrite run-state.json.
+	if err := ensureChatUnused(store, chatID, pid, force); err != nil {
+		return err
+	}
+
+	if err := store.Start(acc.Key, pid, cwd, runArgsHash, chatID); err != nil {
 		return fmt.Errorf("recording run: %w", err)
 	}
 	defer store.Stop(pid)
@@ -90,4 +103,36 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	fmt.Fprintf(os.Stderr, "  Args: %v\n", freebuffArgs)
 
 	return freebuff.Run(acc.ConfigDir, freebuffArgs)
+}
+
+// continuedChatID returns the chat id a `--continue` invocation would resume.
+func continuedChatID(args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if after, ok := strings.CutPrefix(arg, "--continue="); ok {
+			return after
+		}
+		if arg == "--continue" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// ensureChatUnused rejects resuming a chat that another live session holds,
+// because both would write the same run-state.json.
+func ensureChatUnused(store *runs.Store, chatID string, pid int, force bool) error {
+	if chatID == "" || force {
+		return nil
+	}
+	live, err := store.List()
+	if err != nil {
+		return fmt.Errorf("checking running sessions: %w", err)
+	}
+	for _, r := range live {
+		if r.ChatID == chatID && r.PID != pid {
+			return fmt.Errorf("chat %s is already in use by pid %d; pass --force to continue anyway", chatID, r.PID)
+		}
+	}
+	return nil
 }

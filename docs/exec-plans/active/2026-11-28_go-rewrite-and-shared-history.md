@@ -307,7 +307,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 - ☑ **T5 `registry`.** Test backup otomatis, `ResolveIndex`, alias collision. Sisa: golden Rust v0.2.0, re-login, penyalinan di luar lock.
 - ☑ **T6 `cli`.** Test perintah paritas. Sisa: golden teks/JSON + exit code per kategori.
 - ☑ **T6a Fake Freebuff** `internal/testutil/fakefreebuff` (tabel "Fake Freebuff") + `internal/testutil/fakebin` (build sekali, set `FREEBUFF_BIN`). Test: login, 5 file chat, `--continue` id/mtime/exit 3, fresh trace kosong, report `<pid>.json`, `FAKE_EXIT`.
-- ◐ **T6b `run -a` + `internal/runs` + `sessions`** (D1). Termasuk perbaikan pengecekan live di `run`, penolakan `remove` saat berjalan, peringatan chat sedang dipakai. E2E: J4, J5.
+- ☑ **T6b `run -a` + `internal/runs` + `sessions`** (D1). `rotate` dan `remove` diimplementasikan (tolak tanpa `--yes`, tolak saat sesi berjalan kecuali `--force`, profil tidak dihapus), `run` mencatat `chat_id` dan menolak chat yang dipakai sesi lain (`ensureChatUnused`, `--force`), backup tidak gagal saat `accounts.json` belum ada. Sisa: E2E J4/J5 (T8b).
 - ☐ **T6c `rename`** (D3) + kolom nama di list/current/sessions. E2E: J3.
 - ☐ **T6d `internal/credits` + `credits`** (D5): client, parser toleran, cache, `internal/testutil/fakeapi`, sandbox loopback guard. Unit test parser (fixture penuh/lama/kosong), timeout, 401, cache TTL, assert header. E2E: J15, J16.
 - ☐ **T6e Kolom Bucks di `list`** (D5): fetch paralel terbatas + timeout, `--no-credits`, `--refresh`, `config.json credits.*`, catatan shared-device, field `credits` di JSON (golden). E2E: J14.

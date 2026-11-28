@@ -1,7 +1,9 @@
 package backup
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,13 @@ import (
 // Backup writes src to a timestamped backup file under backupsDir.
 // Returns the path of the created backup.
 func File(src string, backupsDir string, prefix string) (string, error) {
+	// Nothing to preserve on the first write; the file may not exist yet.
+	if _, err := os.Stat(src); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("backing up %s: %w", src, err)
+	}
 	if err := fsx.PrivateDir(backupsDir); err != nil {
 		return "", err
 	}
