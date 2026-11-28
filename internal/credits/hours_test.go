@@ -1,6 +1,9 @@
 package credits
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // Freebuff shows balances as hours: 1 hour = 5 Freebucks, rounded down to the
 // minute (common/src/util/freebuff-hours.ts).
@@ -42,6 +45,25 @@ func TestHoursCell(t *testing.T) {
 	for in, want := range cases {
 		if got := HoursCell(in); got != want {
 			t.Errorf("HoursCell(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResetIn(t *testing.T) {
+	now := time.Date(2026, 11, 28, 22, 24, 0, 0, time.UTC)
+	cases := map[string]string{
+		"2026-11-29T00:00:00Z":     "1h 36m",
+		"2026-11-28T22:50:30Z":     "26m",
+		"2026-11-28T22:24:20Z":     "<1m",
+		"2026-11-29T15:00:00.000Z": "16h 36m",
+		"2026-12-01T00:00:00Z":     "49h 36m",
+		"2026-11-28T20:00:00Z":     "now",
+		"":                         "",
+		"not a time":               "",
+	}
+	for in, want := range cases {
+		if got := ResetIn(in, now); got != want {
+			t.Errorf("ResetIn(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // FreebucksPerHour is how Freebuff turns Freebucks into the "hours" users see:
@@ -54,4 +55,27 @@ func groupThousands(n int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// ResetIn renders an ISO reset instant relative to now, compactly for table
+// cells: "1h 36m", "26m", "<1m", "now". Unparseable or empty input is "".
+func ResetIn(iso string, now time.Time) string {
+	if iso == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, iso)
+	if err != nil {
+		return ""
+	}
+	d := t.Sub(now)
+	switch {
+	case d <= 0:
+		return "now"
+	case d < time.Minute:
+		return "<1m"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	default:
+		return fmt.Sprintf("%dh %dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
+	}
 }

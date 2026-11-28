@@ -59,8 +59,11 @@ func Run(args []string) error {
 		return fmt.Errorf("cannot determine auth home: %w", err)
 	}
 
-	// Ensure run directory exists for session tracking.
-	return app.dispatch(mgr)
+	// The daily npm version check runs beside the command and reports after it.
+	check := app.startUpdateCheck(mgr)
+	err = app.dispatch(mgr)
+	app.finishUpdateCheck(mgr, check, err)
+	return err
 }
 
 type App struct {
@@ -113,6 +116,10 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdUsage(mgr)
 	case "help":
 		return a.cmdHelp()
+	case "update", "upgrade":
+		return a.cmdUpdate(mgr)
+	case "setup":
+		return a.cmdSetup(mgr)
 	default:
 		return fmt.Errorf("unknown command: %s", a.args[0])
 	}

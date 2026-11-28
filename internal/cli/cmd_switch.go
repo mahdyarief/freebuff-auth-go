@@ -110,7 +110,7 @@ func (a *App) cmdSwitch(mgr *registry.Manager) error {
 	}
 
 	if opts.run || opts.noActivate {
-		return runAccount(mgr, &acc, opts.freebuff, false, false)
+		return runAccount(mgr, &acc, opts.freebuff, false, false, true)
 	}
 	return nil
 }

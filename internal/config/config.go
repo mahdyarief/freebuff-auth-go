@@ -29,10 +29,19 @@ type Credits struct {
 	TTLSeconds int   `json:"ttl_seconds,omitempty"`
 }
 
+// Update holds the self-update settings.
+type Update struct {
+	// Check asks npm once a day whether a newer release exists (default on).
+	Check *bool `json:"check,omitempty"`
+	// Auto installs a newer npm release after a command finishes (default off).
+	Auto bool `json:"auto,omitempty"`
+}
+
 // Config mirrors config.json. Zero values mean "use the default".
 type Config struct {
 	History History `json:"history,omitempty"`
 	Credits Credits `json:"credits,omitempty"`
+	Update  Update  `json:"update,omitempty"`
 }
 
 // Defaults for values that are not present in the file.
@@ -121,3 +130,14 @@ func (c *Config) CreditsTTLSeconds() int {
 	}
 	return c.Credits.TTLSeconds
 }
+
+// UpdateCheckEnabled reports whether the daily npm version check runs.
+func (c *Config) UpdateCheckEnabled() bool {
+	if c == nil || c.Update.Check == nil {
+		return true
+	}
+	return *c.Update.Check
+}
+
+// UpdateAuto reports whether a newer release is installed automatically.
+func (c *Config) UpdateAuto() bool { return c != nil && c.Update.Auto }

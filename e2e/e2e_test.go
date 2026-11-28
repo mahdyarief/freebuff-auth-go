@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -351,6 +352,15 @@ func TestJ14_J16_BucksColumnAndTokenSafety(t *testing.T) {
 	}
 	if row := tableRow(out, "revoked"); strings.Contains(row, ":") {
 		t.Fatalf("a revoked token must not show hours: %q", row)
+	}
+	// RESETS says when each daily pool comes back (fixture resetAt is fixed,
+	// so it reads either as a duration or, once that date passes, "now").
+	if !strings.Contains(out, "RESETS") {
+		t.Fatalf("list has no RESETS column:\n%s", out)
+	}
+	resetCell := regexp.MustCompile(`(\d+h \d+m|\d+m|now)\s`)
+	if row := tableRow(out, "rich"); !resetCell.MatchString(row) {
+		t.Fatalf("row for rich has no reset time: %q", row)
 	}
 
 	// J16: no token in any output, and credentials are untouched.

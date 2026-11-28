@@ -17,6 +17,7 @@ import (
 func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	accountKey := ""
 	force := false
+	checkBalance := true
 	freebuffArgs := []string{}
 
 	for i := 1; i < len(a.args); i++ {
@@ -33,11 +34,15 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			force = true
 			continue
 		}
+		if arg == "--no-credits" {
+			checkBalance = false
+			continue
+		}
 		if arg == "--" {
 			freebuffArgs = a.args[i+1:]
 			break
 		}
-		return fmt.Errorf("usage: freebuff-auth run [-a <account>] [--force] [-- <freebuff-args>]")
+		return fmt.Errorf("usage: freebuff-auth run [-a <account>] [--force] [--no-credits] [-- <freebuff-args>]")
 	}
 
 	state, err := mgr.List()
@@ -64,15 +69,20 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 		}
 	}
 
-	return runAccount(mgr, acc, freebuffArgs, force, accountKey == "")
+	return runAccount(mgr, acc, freebuffArgs, force, accountKey == "", checkBalance)
 }
 
 // runAccount validates the profile, records the session and execs Freebuff.
 // syncLive mirrors credentials to the live config dir; `run -a` keeps it false
 // so parallel runs never touch global state.
-func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []string, force, syncLive bool) error {
+// checkBalance shows the account's hours in the banner (it never blocks the run).
+func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []string, force, syncLive, checkBalance bool) error {
 	// Verify profile is still valid
 	if err := registry.VerifyProfile(*acc); err != nil {
+		return err
+	}
+	// Offer to install Freebuff before anything is recorded or synced.
+	if _, err := ensureFreebuff(); err != nil {
 		return err
 	}
 
@@ -120,7 +130,11 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 		return fmt.Errorf("finding freebuff: %w", err)
 	}
 
-	printRunBanner(*acc, binaryPath, freebuffArgs)
+	var bal *runBalance
+	if checkBalance {
+		bal = runBalanceInfo(mgr, *acc)
+	}
+	printRunBanner(*acc, binaryPath, freebuffArgs, bal)
 
 	runErr := freebuff.Run(acc.ConfigDir, freebuffArgs)
 

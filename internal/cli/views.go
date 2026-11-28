@@ -77,6 +77,7 @@ func historyLabel(root string) string {
 type accountTableOpts struct {
 	activeKey string
 	balances  map[string]string // nil hides the Bucks column
+	resets    map[string]string // daily pool reset per account, beside Bucks
 	running   map[string]int
 }
 
@@ -89,7 +90,7 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		{Header: "EMAIL", Max: 32},
 	}
 	if o.balances != nil {
-		cols = append(cols, ui.Column{Header: "BUCKS", Align: ui.Right}, ui.Column{Header: "HOURS", Align: ui.Right})
+		cols = append(cols, ui.Column{Header: "BUCKS", Align: ui.Right}, ui.Column{Header: "HOURS", Align: ui.Right}, ui.Column{Header: "RESETS", Align: ui.Right})
 	}
 	cols = append(cols, ui.Column{Header: "SESSION"}, ui.Column{Header: "ADDED"})
 
@@ -113,7 +114,7 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		}
 		row := []string{marker, s.Dim(fmt.Sprint(AccountNumber(state, acc.Key))), name, email}
 		if o.balances != nil {
-			row = append(row, styleBucks(s, o.balances[acc.Key]), styleHours(s, o.balances[acc.Key]))
+			row = append(row, styleBucks(s, o.balances[acc.Key]), styleHours(s, o.balances[acc.Key]), s.Dim(o.resets[acc.Key]))
 		}
 		session := ""
 		if n := o.running[acc.Key]; n == 1 {
@@ -157,17 +158,19 @@ func who(s *ui.Stream, acc registry.Account) string {
 }
 
 // printRunBanner is shown on stderr right before Freebuff takes the terminal.
-func printRunBanner(acc registry.Account, binary string, args []string) {
+func printRunBanner(acc registry.Account, binary string, args []string, bal *runBalance) {
 	s := ui.Err
 	s.Printf("%s Freebuff as %s\n", s.Accent(ui.SymArrow), who(s, acc))
 	extra := ""
 	if len(args) > 0 {
 		extra = strings.Join(args, " ")
 	}
-	s.KV(
-		[2]string{"profile", acc.ConfigDir},
-		[2]string{"binary", s.Dim(binary)},
-		[2]string{"args", extra},
-	)
+	pairs := [][2]string{{"profile", acc.ConfigDir}}
+	if bal != nil {
+		pairs = append(pairs, bal.pairs...)
+	}
+	pairs = append(pairs, [2]string{"binary", s.Dim(binary)}, [2]string{"args", extra})
+	s.KV(pairs...)
+	printRunBalance(s, bal)
 	s.Println()
 }

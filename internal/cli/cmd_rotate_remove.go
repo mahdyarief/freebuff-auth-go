@@ -58,7 +58,7 @@ func (a *App) cmdRotate(mgr *registry.Manager) error {
 
 	ui.Out.Success("Rotated to %s", who(ui.Out, acc))
 	if runFlag {
-		return runAccount(mgr, &acc, nil, false, false)
+		return runAccount(mgr, &acc, nil, false, false, true)
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package freebuff
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,14 +97,29 @@ func TestReadProfile_InvalidJSON(t *testing.T) {
 }
 
 func TestResolveBinary_FromEnv(t *testing.T) {
-	t.Setenv("FREEBUFF_BIN", "/fake/path/freebuff")
+	bin := filepath.Join(t.TempDir(), "freebuff")
+	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FREEBUFF_BIN", bin)
 
 	path, err := ResolveBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != "/fake/path/freebuff" {
-		t.Fatalf("expected /fake/path/freebuff, got %s", path)
+	if path != bin {
+		t.Fatalf("expected %s, got %s", bin, path)
+	}
+}
+
+// A stale FREEBUFF_BIN is reported up front as "not installed", naming the
+// variable, instead of failing later when Freebuff is started.
+func TestResolveBinary_StaleEnvIsNotInstalled(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone", "freebuff")
+	t.Setenv("FREEBUFF_BIN", missing)
+	_, err := ResolveBinary()
+	if !errors.Is(err, ErrNotInstalled) || !errors.Is(err, ErrStaleBin) || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("want ErrNotInstalled naming FREEBUFF_BIN, got %v", err)
 	}
 }
 
@@ -114,7 +130,7 @@ func TestRun_MissingBinaryIsAFriendlyError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for a missing binary")
 	}
-	if !strings.Contains(err.Error(), "freebuff binary not found") || !strings.Contains(err.Error(), missing) {
+	if !errors.Is(err, ErrNotInstalled) || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("unhelpful error: %v", err)
 	}
 }

@@ -148,14 +148,14 @@ func (a *App) cmdRunLegacy(mgr *registry.Manager) error {
 		return fmt.Errorf("syncing to live: %w", err)
 	}
 
-	// Resolve binary
-	binaryPath, err := freebuff.ResolveBinary()
+	// Resolve binary (offering to install Freebuff when it is missing)
+	binaryPath, err := ensureFreebuff()
 	if err != nil {
-		return fmt.Errorf("finding freebuff: %w", err)
+		return err
 	}
 
 	// Run freebuff with config dir
-	printRunBanner(*activeAcc, binaryPath, freebuffArgs)
+	printRunBanner(*activeAcc, binaryPath, freebuffArgs, nil)
 
 	return freebuff.Run(activeAcc.ConfigDir, freebuffArgs)
 }

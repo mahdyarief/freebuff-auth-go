@@ -25,11 +25,16 @@ const (
 // the display strings.
 var balancesJSON map[string]map[string]interface{}
 
+// balancesResets holds, per account key, when its daily pool resets ("1h 36m"),
+// filled by listBalances for the RESETS column.
+var balancesResets map[string]string
+
 // listBalances returns the Bucks column per account key plus any server note
 // about a shared daily pool. It never returns an error: balances are decoration.
 func (a *App) listBalances(mgr *registry.Manager, accounts []registry.Account, noCredits, refresh bool) (map[string]string, string) {
 	display := make(map[string]string, len(accounts))
 	balancesJSON = make(map[string]map[string]interface{}, len(accounts))
+	balancesResets = make(map[string]string, len(accounts))
 
 	cfg, err := config.Load(mgr.Root)
 	if err != nil {
@@ -93,6 +98,9 @@ func (a *App) listBalances(mgr *registry.Manager, accounts []registry.Account, n
 	note := ""
 	for _, res := range results {
 		display[res.key] = credits.Format(res.entry.Snapshot, res.row.Status)
+		if snap := res.entry.Snapshot; snap != nil && snap.Daily != nil && res.row.Status != credits.StatusAuth {
+			balancesResets[res.key] = credits.ResetIn(snap.Daily.ResetAt, time.Now())
+		}
 		balancesJSON[res.key] = map[string]interface{}{
 			"status":  string(res.row.Status),
 			"display": display[res.key],

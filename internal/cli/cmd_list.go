@@ -124,7 +124,7 @@ func (a *App) printAccountList(mgr *registry.Manager, state *registry.State, row
 	if len(balances) > 0 {
 		bucks = balances
 	}
-	accountTable(s, state, rows, accountTableOpts{activeKey: activeKey, balances: bucks, running: running}).Print(s)
+	accountTable(s, state, rows, accountTableOpts{activeKey: activeKey, balances: bucks, resets: balancesResets, running: running}).Print(s)
 	s.Println()
 
 	legend := []string{s.Green(ui.SymActive) + " active"}
@@ -210,6 +210,11 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 			continue
 		}
 		return fmt.Errorf("usage: freebuff-auth login [--alias NAME]")
+	}
+
+	// Freebuff does the login; offer to install it before creating a profile.
+	if _, err := ensureFreebuff(); err != nil {
+		return err
 	}
 
 	// Log in inside a fresh, isolated profile so the live dir is untouched.

@@ -85,9 +85,19 @@ func ReadProfile(dir string) (*Profile, error) {
 
 // ResolveBinary finds the freebuff binary.
 // Order: FREEBUFF_BIN env, PATH via exec.LookPath, ~/.config/manicode/freebuff(.exe).
+// ErrNotInstalled means no Freebuff binary could be found.
+var ErrNotInstalled = errors.New("the Freebuff CLI is not installed")
+
+// ErrStaleBin means FREEBUFF_BIN is set but points at no file. It also matches
+// ErrNotInstalled; callers must not install over an explicit path.
+var ErrStaleBin = errors.New("FREEBUFF_BIN points at a missing file")
+
 func ResolveBinary() (string, error) {
-	// Check FREEBUFF_BIN env first
+	// Check FREEBUFF_BIN env first; it must point at a real file.
 	if v := os.Getenv("FREEBUFF_BIN"); v != "" {
+		if info, err := os.Stat(v); err != nil || info.IsDir() {
+			return "", fmt.Errorf("%w (%w): FREEBUFF_BIN points at %s, which does not exist (fix or unset FREEBUFF_BIN)", ErrNotInstalled, ErrStaleBin, v)
+		}
 		return v, nil
 	}
 
@@ -118,7 +128,7 @@ func ResolveBinary() (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("freebuff binary not found; set FREEBUFF_BIN or ensure freebuff is in PATH")
+	return "", fmt.Errorf("%w (install it with: npm install -g freebuff, or set FREEBUFF_BIN)", ErrNotInstalled)
 }
 
 // Run runs freebuff with the given config dir and args.

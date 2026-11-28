@@ -18,10 +18,10 @@ npm install -g freebuff-auth
 $ freebuff-auth list
 freebuff-auth  3 accounts · history per account
 
-     #  NAME      EMAIL              BUCKS  HOURS  SESSION  ADDED
-  ●  1  work      alice@example.com     42   8:24  running  2026-11-28
-     2  personal  bob@example.com        0   0:00           2026-11-28
-     3  —         carol@example.org  !auth                  2026-11-28
+     #  NAME      EMAIL              BUCKS  HOURS   RESETS  SESSION  ADDED
+  ●  1  work      alice@example.com     42   8:24  16h 36m  running  2026-11-28
+     2  personal  bob@example.com        0   0:00   1h 36m           2026-11-28
+     3  —         carol@example.org  !auth                           2026-11-28
 
   ● active   Bucks = Freebucks you can spend now   Hours = Bucks ÷ 5, as Freebuff shows it   * cached
 
@@ -77,18 +77,31 @@ freebuff-auth  3 accounts · history per account
   npm install -g freebuff
   ```
 
+  You can skip this step: `freebuff-auth setup` checks for Freebuff and offers
+  to install it, and `login`/`run` ask the same when it is missing.
+
 ### 2. Install freebuff-auth from npm
 
 ```bash
 npm install -g freebuff-auth
 ```
 
-Check it:
+Check it, and let it make sure Freebuff is there too:
 
 ```text
-$ freebuff-auth --version
-freebuff-auth 0.1.2
+$ freebuff-auth setup
+✓ Ready
+  freebuff-auth  0.1.3
+  freebuff       0.2.38  /usr/local/bin/freebuff
+  accounts       0
+  → freebuff-auth login --alias work   add your first account
 ```
+
+When Freebuff is missing, `setup` asks before running `npm install -g freebuff`
+(`setup --yes` installs without asking, for scripts). In a script or CI
+(no terminal), `login` and `run` never prompt or install by themselves; they
+stop with the command to run. If `FREEBUFF_BIN` points at a file that is gone,
+freebuff-auth says so instead of installing over your choice.
 
 This installs two commands, `freebuff-auth` and `freebuff-switch`, on Windows,
 macOS and Linux (x64 and arm64). The single
@@ -110,9 +123,27 @@ bun add -g freebuff-auth
 ### 3. Update
 
 ```bash
-npm install -g freebuff-auth@latest
-freebuff-auth --version
+freebuff-auth update            # install the newest release from npm
+freebuff-auth update --check    # only say whether there is one
 ```
+
+`update` runs `npm install -g freebuff-auth@<latest>` for you and confirms the
+new version (`npm install -g freebuff-auth@latest` does the same by hand).
+
+Once a day freebuff-auth asks the npm registry, in the background, whether a
+newer release exists, and prints a one-line notice after the command when there
+is one. The request is a plain anonymous GET of the package's version: no
+account, token or machine data is sent. The notice is never printed with
+`--json` or when output is not a terminal.
+
+- **Install updates automatically:** `freebuff-auth update --auto on` installs a
+  new release after a command finishes (turn it off with `--auto off`).
+- **Turn the check off:** set `"update": {"check": false}` in `config.json`, or
+  `FREEBUFF_AUTH_NO_UPDATE_CHECK=1`.
+
+On Windows a running `.exe` cannot be replaced, so `update` first moves the old
+binary to the temp folder and removes it on a later run. If npm fails, the old
+binary is put back and keeps working.
 
 Your accounts and settings live outside the package (see
 [Where your data lives](#where-your-data-lives)), so updating never touches them.
@@ -215,6 +246,28 @@ freebuff-auth run -a work -- --continue   # arguments after -- go to freebuff
 freebuff-auth sessions
 ```
 
+Before Freebuff starts, the banner shows the account's hours (from the cache, or
+one quick request) and warns when it has less than an hour even on a 1x model,
+pointing at the account with the most hours left. It never stops the run, and
+`--no-credits` skips it:
+
+```text
+$ freebuff-auth run -a personal
+› Freebuff as personal  bob@example.com
+  profile  …/profiles/login-…
+  hours    0:00 h left (0 Freebucks) · resets in 1h 36m
+  binary   …/freebuff.exe
+  args
+  ! This account has less than an hour left, even on a 1x model; Freebuff will refuse to start a session.
+  › freebuff-auth run -a work  8:24 h left (cached)
+```
+
+An hour on a pricier model costs more (a 3x model uses 3 hours of balance per
+hour), so an account can show hours and still be refused for that model. If
+several accounts show "The accounts on this device share one daily allowance",
+the server pools their daily hours for this device; that is a Freebuff rule
+freebuff-auth cannot change.
+
 Plain `run` (no `-a`) uses the active account. `switch` and `rotate` change the
 active account and also sync it into the live Freebuff dir, so plain `freebuff`
 follows along.
@@ -265,6 +318,8 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | `backup list`, `backup restore FILE` | Registry backups (one is taken before every change) |
 | `clean` | Prune old backups, keeping the newest five of each kind |
 | `alias set\|clear\|list` | Low-level alias commands (`rename` is the friendly form) |
+| `setup [--yes]` | Check that Freebuff is installed; offer to install it with npm |
+| `update` (`upgrade`) `[--check] [--auto on\|off]` | Install the newest freebuff-auth from npm; turn auto-update on or off |
 | `usage`, `help [<command>]`, `version` (`--version`, `-V`) | Walkthrough, help, version |
 
 **Global options:** `--json` (machine-readable output), `--no-color`, `-h`/`--help`.
@@ -276,7 +331,8 @@ Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
 ```json
 {
   "history": { "mode": "off", "fresh_trace": true },
-  "credits": { "in_list": true, "ttl_seconds": 60 }
+  "credits": { "in_list": true, "ttl_seconds": 60 },
+  "update": { "check": true, "auto": false }
 }
 ```
 
@@ -286,6 +342,8 @@ Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
 | `history.fresh_trace` | `true` | Strip `traceSessionId` from another account's chat before a run |
 | `credits.in_list` | `true` | Show the Bucks column in `list` (set `false` to never fetch from `list`) |
 | `credits.ttl_seconds` | `60` | How long a cached balance counts as fresh |
+| `update.check` | `true` | Ask npm once a day whether a newer freebuff-auth exists |
+| `update.auto` | `false` | Install a newer release after a command finishes (`update --auto on`) |
 
 **Environment variables**
 
@@ -296,6 +354,8 @@ Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
 | `FREEBUFF_BIN` | Path to the `freebuff` binary (default: found on `PATH`) |
 | `FREEBUFF_AUTH_API_URL` | Base URL for the balance API (default `https://codebuff.com`; `NEXT_PUBLIC_CODEBUFF_APP_URL` is also honoured) |
 | `FREEBUFF_AUTH_PICKER=line` | Always use the numbered picker |
+| `FREEBUFF_AUTH_NO_UPDATE_CHECK=1` | Never ask npm for a newer release |
+| `FREEBUFF_AUTH_REGISTRY_URL` | npm registry for the update check (default `https://registry.npmjs.org`) |
 | `NO_COLOR`, `FORCE_COLOR` | Turn colour off, or force it on when output is piped |
 
 Colour is also off when output is not a terminal, when `TERM=dumb`, and with
@@ -424,7 +484,9 @@ are never renamed, because the keychain item is keyed by the absolute
 
 | Symptom | Fix |
 |---|---|
-| `freebuff binary not found` | `npm install -g freebuff`, or point `FREEBUFF_BIN` at it |
+| `the Freebuff CLI is not installed` | `freebuff-auth setup` (or `npm install -g freebuff`), or point `FREEBUFF_BIN` at it |
+| `FREEBUFF_BIN points at … which does not exist` | Fix the path, or unset `FREEBUFF_BIN` to use the one on `PATH` |
+| `npm finished, but freebuff is still not on PATH` | Open a new terminal; check that `npm prefix -g` (its `bin` on macOS/Linux) is on `PATH` |
 | Bucks shows `!auth` | The token expired or was revoked. Run `freebuff-auth login` for that account, then `remove` the old entry |
 | Bucks shows `—` or `42*` | The API was unreachable. `freebuff-auth credits --refresh`, or check `doctor` |
 | `remove` is refused | The account has a running session. Stop it, or pass `--force` |
