@@ -39,9 +39,10 @@ type State struct {
 }
 
 type Profile struct {
-	ID    string
-	Email string
-	Name  string
+	ID       string
+	UserID   string
+	Email    string
+	Name     string
 }
 
 type Manager struct {
@@ -248,7 +249,7 @@ func getKeychainToken(credPath string) (string, bool) {
 		return "", false
 	}
 	args := []string{"lookup", "service", "freebuff-cli", "account", credPath}
-	cmd := exec.LookPath("secret-tool")
+	cmd, err := exec.LookPath("secret-tool")
 	if cmd == "" {
 		return "", false
 	}
@@ -273,6 +274,7 @@ func setKeychainToken(credPath, token string) error {
 	}
 	cmd := exec.Command(bin, "store", "--label=freebuff-cli/"+credPath, "service", "freebuff-cli", "account", credPath, "xdg:schema", "com.oven-sh.bun.Secret")
 	cmd.Stdin = strings.NewReader(token)
+	_ = cmd.Run()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("secret-tool exited with status: %w", err)
 	}
@@ -344,7 +346,7 @@ func ReadProfile(dir string) (*Profile, error) {
 		_ = json.Unmarshal(prof[key], &v)
 		return v
 	}
-	id, email := str("id"), str("email")
+	id, email, userID := str("id"), str("email"), str("user_id")
 	fingerprints := str("fingerprintId") != "" && str("fingerprintHash") != ""
 	hasToken := str("authToken") != "" || str("tokenStore") == "keychain"
 	if id == "" || email == "" || !hasToken || !fingerprints {
@@ -353,7 +355,7 @@ func ReadProfile(dir string) (*Profile, error) {
 	if len(id) > 512 || len(email) > 512 {
 		return nil, fmt.Errorf("invalid freebuff profile identifier size")
 	}
-	return &Profile{ID: id, Email: email, Name: str("name")}, nil
+	return &Profile{ID: id, UserID: userID, Email: email, Name: str("name")}, nil
 }
 
 func verifyProfile(account Account) error {
@@ -476,7 +478,9 @@ func (m *Manager) migrateOriginal(state *State) {
 			key, err := newUUID()
 			if err == nil {
 				dir := m.snapshotOriginal(key)
-				_ = register(state, *prof, dir, true, "")
+				if _, err := register(state, *prof, dir, true, ""); err != nil {
+			// Non-fatal: registration from migrateOriginal should not block the rest
+		}
 			}
 		}
 	}

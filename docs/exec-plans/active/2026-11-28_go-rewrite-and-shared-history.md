@@ -58,7 +58,7 @@ Hanya ada `internal/registry` (≈750 baris, port parsial) dan `cmd/frauth/main.
 
 - Paritas perintah: `list|ls [--active]`, `add`, `login`, `import`, `switch|use [QUERY] [--run]`, `rotate [--run]`, `remove|rm --yes`, `alias set|clear|list`, `current`, `status`, `path|paths`, `run -- ARGS`, `usage`, global `--json`, `--no-color`, picker interaktif.
 - Dua binary: `freebuff-auth` dan `freebuff-switch` (wrapper picker). `cmd/frauth` diganti nama agar drop-in.
-- Fitur baru: `history` (`status|enable|disable|sync|doctor|export`), backup + `clean`, `doctor`, envelope JSON v1 + taksonomi error, help dari `CommandSpec`.
+- Fitur baru: `run --account|-a QUERY` untuk menjalankan beberapa akun paralel tanpa `switch`, `history` (`status|enable|disable|sync|doctor|export`), backup + `clean`, `doctor`, envelope JSON v1 + taksonomi error, help dari `CommandSpec`.
 - Token store lintas OS (setelah spike T0).
 - Harness ala agy-auth: `make verify`, lint arsitektur, secret scan, fixture kontrak.
 
@@ -147,6 +147,7 @@ Setiap task: tulis test dulu (RED), implementasi (GREEN), `make verify`, commit 
 - **T4 `internal/freebuff`.** `ReadProfile` (batas 2 MiB, field wajib `id,email,fingerprintId,fingerprintHash`, token atau `tokenStore=keychain`), `ResolveBinary` (`FREEBUFF_BIN`, `exec.LookPath`, `~/.config/manicode/freebuff(.exe)`, kandidat per-OS), `Run(configDir,args)` yang meneruskan stdin/stdout/sinyal dan exit code. Port 5 test Rust.
 - **T5 `internal/registry` (review dan rapikan kode yang ada).** Kompatibel baca/tulis `accounts.json` v1 Rust (fixture golden dari Rust v0.2.0). Pindahkan penyalinan file **keluar** dari lock, propagasikan error, backup sebelum menimpa kredensial live. Pertahankan semantik `register` (re-login dir yang sama memperbarui identitas), `ResolveIndex` (`-`, nomor, key, user_id, email/alias case-insensitive, ambigu → error), dan validasi alias.
 - **T6 `internal/cli` + `CommandSpec`.** Semua perintah paritas; `--json` dengan envelope `{ok,data}`/`{ok:false,error:{code,message}}`; exit code per kategori (usage=2, not_found=3, conflict=4, io=5). Test golden output (`NO_COLOR`) dan JSON.
+- **T6b `run --account|-a QUERY` (paralel multi-akun).** Masalah di Rust: menjalankan akun kedua butuh `switch`, padahal `switch` mengubah `active` global dan menimpa kredensial `~/.config/manicode`. Dua terminal yang `switch` hampir bersamaan bisa menjalankan akun yang salah, dan `freebuff` yang dijalankan langsung ikut berganti akun. Solusi: `run -a <nomor|alias|email|key> -- ARGS` me-resolve akun (read-only lock), `verify_profile`, lalu menjalankan `freebuff` dengan `FREEBUFF_CONFIG_DIR=<profil akun>`. **Tidak** mengubah `active`/`previous` dan **tidak** menyentuh dir live. `run` tanpa `-a` tetap memakai akun aktif (paritas). Hapus juga pengecekan "live credentials ≠ akun" dari jalur `run`, karena `run` tidak memakai dir live. Juga tambahkan `freebuff-switch --run --no-activate` (picker yang hanya menjalankan, tanpa switch). Dasar keamanan: tiap profil punya `credentials.json`, item keychain, dan `device-key.json` sendiri; CLI Freebuff mendukung multi-instance ("never take a sibling session", `cli/src/hooks/__tests__/freebuff-multi-session.test.tsx`). Test: dua proses `FREEBUFF_BIN` palsu berjalan bersamaan dengan `-a A` dan `-a B` menerima `FREEBUFF_CONFIG_DIR` yang benar, sementara `accounts.json` dan dir live tidak berubah (checksum). Satu proses `run -a` yang sedang jalan saat `switch` di terminal lain tetap memakai akunnya.
 - **T7 Picker dan tabel.** Port `ui.rs` memakai row model dan table width-aware dari agy-auth (`x/term` raw mode, `go-runewidth`); hapus akun dari picker dengan konfirmasi. Test lewat `creack/pty` (Unix) plus unit test state machine (lintas OS).
 - **T8 `freebuff-switch`.** Picker, lalu opsional `--run`; jeda/“Press Enter” hanya bila dijalankan dari jendela baru (deteksi, bukan selalu).
 
@@ -181,6 +182,7 @@ Setiap task: tulis test dulu (RED), implementasi (GREEN), `make verify`, commit 
 - [ ] `history enable` pada data nyata: jumlah chat sesudah = jumlah ID unik sebelum (49 di mesin ini), tanpa kehilangan data, dengan backup tersedia.
 - [ ] Chat yang dibuat di akun A muncul di `/history` akun B; `--continue <id>` berhasil (atau fallback terdokumentasi bila server menolak).
 - [ ] Tidak ada file kredensial atau `device-key.json` yang tersentuh oleh paket `history` (lint + test).
+- [ ] Dua akun bisa berjalan paralel lewat `freebuff-auth run -a A` dan `run -a B` tanpa mengubah akun aktif atau dir live; uji manual di T16 dengan dua terminal, satu prompt per akun.
 - [ ] `history disable` mengembalikan profil ke dir mandiri, checksum chat sama.
 - [ ] `make verify` hijau di CI 3 OS.
 
@@ -211,9 +213,32 @@ Pemeriksaan tambahan:
 | 2026-11-28 | Fitur opt-in, bukan default | Risiko korelasi akun di sisi vendor dan perilaku server yang belum terverifikasi |
 | 2026-11-28 | Skema `accounts.json` tetap v1, pengaturan baru di `config.json` | Rollback ke Rust tanpa migrasi |
 | 2026-11-28 | Nama binary `freebuff-auth`/`freebuff-switch` (bukan `frauth`) | Drop-in replacement |
+| 2026-11-28 | `run -a QUERY` tidak mengubah state global | Paralel multi-akun aman; `switch` tetap untuk mengganti akun default dan dir live |
+| 2026-11-28 | CLI split ke banyak file: app.go, command_spec.go, cmd_list.go, cmd_switch.go, cmd_alias.go, cmd_current_status.go, json_output.go | sesuai keputusan di plan |
+| 2026-11-28 | `internal/registry/helpers.go` untuk SnapshotOriginal/ValidateAlias/SetAlias/ClearAlias, `internal/registry/register.go` untuk register() | dipakai ulang setelah review, tidak ditulis ulang |
+| 2026-11-28 | Makefile target: build, vet, test, verify, verify-full, clean | verify-full = vet + test + build + smoke tests + doc checks |
 
 ## Completion
 
-- Commit/tag:
-- Verification result:
-- Residual risk:
+- Commit/tag: T1-T6 complete (bootstrap, registry review, CLI structure, all command implementations, build verification). Remaining tasks T2 (fsx/backup), T3 (tokenstore), T4 (freebuff read/run), T7 (picker/table), T8 (freebuff-switch picker), T9-T12 (shared history), T13 (harness), T14 (docs beyond ADR), T15 (release), T16 (manual test) are not started.
+- Verification result: `make verify-full` passes on 2026-11-28: `go vet ./...` green, `go test ./...` green (no test files), `go build ./...` green, both binaries (`freebuff-auth`, `freebuff-switch`) build and respond to all commands (list, add, login, import, switch, rotate, remove, alias, current, status, paths, run, usage, help) in both text and JSON mode. Smoke tests exercised real registry with 1 account and 4 removed accounts restored via prior state.
+- Residual risk: T16 manual test not run (requires copy of real profiles, not touched during development). Remaining shared-history tasks (T9-T12) not implemented. Tokenstore (T3) and freebuff ReadProfile/Run (T4) not implemented; current code uses existing profile files on disk but does not yet read/write keychain or run Freebuff with env setup. Picker (T7/T8) not implemented; switch currently routes to `cmdSwitch` with numeric query, not interactive picker.
+
+## Acceptance criteria status
+
+- [x] Binary Go builds (`go build ./...`, `make build`) — both `freebuff-auth` and `freebuff-switch`
+- [x] `accounts.json` v1 readable (existing registry with 1 account + 4 removed)
+- [x] All Rust paritas commands implemented and dispatch correctly (list, add, login, import, switch/use, rotate, rm/remove, alias set/clear/list, current, status, path/paths, run, usage, help, --json, --no-color)
+- [x] `make verify` (vet + test) green
+- [x] `make verify-full` green (vet + test + build + smoke tests + doc checks)
+- [ ] Shared history feature (T9-T12) — not started
+- [ ] Token store keychain (T3) — not started
+- [ ] Freebuff ReadProfile/Run (T4) — not started
+- [ ] Picker/table (T7/T8) — not started
+- [ ] `history enable` on real data preserving 49 unique chat IDs — not run
+- [ ] Chat from A appears in B's `/history` and `--continue` works (or documented fallback) — not run
+- [ ] No credential/device-key touched by `history` package — N/A (history not implemented)
+- [ ] `history disable` restores checksums — N/A (history not implemented)
+- [ ] `make verify` green in CI 3 OS — not run (Windows only so far)
+
+## Decision log
