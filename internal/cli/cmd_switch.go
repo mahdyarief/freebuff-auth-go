@@ -2,13 +2,19 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mahdyarief/freebuff-auth-go/internal/config"
+	"github.com/mahdyarief/freebuff-auth-go/internal/credits"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
+	"github.com/mahdyarief/freebuff-auth-go/internal/sandbox"
 )
 
 // switchOptions is the parsed form of `switch [--run] [--no-activate] [Q] [-- ARGS]`.
@@ -128,33 +134,88 @@ type picker struct {
 	state    *registry.State
 	jsonMode bool
 	prompt   string
+
+	// running and bucks are populated from local state/cache only, so opening
+	// the picker never performs a network request.
+	running map[string]bool
+	credits map[string]string
 }
 
 func newPicker(mgr *registry.Manager, state *registry.State, jsonMode bool) *picker {
-	return &picker{
+	p := &picker{
 		mgr:      mgr,
 		state:    state,
 		jsonMode: jsonMode,
-		prompt:   "Choice (number, r to rename, d to delete, q to quit): ",
+		prompt:   "Choice (number, r rename, d delete, c refresh balance, q quit): ",
+		running:  map[string]bool{},
+		credits:  map[string]string{},
 	}
+	if keys, err := runs.NewStore().RunningAccountKeys(); err == nil {
+		p.running = keys
+	}
+	p.loadCachedCredits()
+	return p
+}
+
+// loadCachedCredits fills the Bucks column from the on-disk cache only.
+func (p *picker) loadCachedCredits() {
+	cache := credits.NewCache(p.mgr.Root)
+	cfg, err := config.Load(p.mgr.Root)
+	if err != nil {
+		return
+	}
+	ttl := time.Duration(cfg.CreditsTTLSeconds()) * time.Second
+	for _, acc := range p.state.Accounts {
+		entry, found, fresh := cache.Get(acc.Key, ttl)
+		if !found || entry.Snapshot == nil {
+			continue
+		}
+		status := entry.Status
+		if status == "" {
+			status = credits.StatusOK
+		}
+		if !fresh {
+			status = credits.StatusStale
+		}
+		p.credits[acc.Key] = credits.Format(entry.Snapshot, status)
+	}
+}
+
+// rows renders the table lines, including the running-session and Bucks
+// columns. It is pure so the layout can be tested without a terminal.
+func (p *picker) rows() []string {
+	lines := make([]string, 0, len(p.state.Accounts))
+	for i, acc := range p.state.Accounts {
+		marker := "  "
+		if acc.Key == p.state.Active {
+			marker = "> "
+		}
+		line := fmt.Sprintf("%s%d. %s <%s>", marker, i+1, runs.NameForAccount(acc), acc.UserID)
+		if acc.Key == p.state.Active {
+			line += " [active]"
+		}
+		if p.running[acc.Key] {
+			line += " [running]"
+		}
+		if b, ok := p.credits[acc.Key]; ok && b != "" {
+			line += fmt.Sprintf("  Bucks: %s", b)
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 func (p *picker) Run() (*PickerResult, error) {
 	for {
+		// Re-read state each pass so a rename or delete is reflected immediately.
+		if state, err := p.mgr.List(); err == nil {
+			p.state = &state
+			p.loadCachedCredits()
+		}
+
 		fmt.Println("Select an account to switch to:")
 		fmt.Println()
-		for i, acc := range p.state.Accounts {
-			marker := "  "
-			if acc.Key == p.state.Active {
-				marker = "> "
-			}
-			line := fmt.Sprintf("%s%d. %s <%s>", marker, i+1, acc.Email, acc.UserID)
-			if acc.Alias != "" {
-				line += fmt.Sprintf(" (alias: %s)", acc.Alias)
-			}
-			if acc.Key == p.state.Active {
-				line += " [active]"
-			}
+		for _, line := range p.rows() {
 			fmt.Println(line)
 		}
 		fmt.Println()
@@ -173,6 +234,9 @@ func (p *picker) Run() (*PickerResult, error) {
 			return p.askRename()
 		case strings.EqualFold(input, "d"):
 			return p.askDelete()
+		case strings.EqualFold(input, "c"):
+			p.askCredits()
+			continue
 		default:
 			n, err := strconv.Atoi(input)
 			if err != nil || n < 1 || n > len(p.state.Accounts) {
@@ -377,4 +441,41 @@ func collision(state *registry.State, skip int, alias string) bool {
 		}
 	}
 	return false
+}
+
+// askCredits refreshes the cached balance of one account (`c` in the picker).
+// It only talks to the configured endpoint, honouring the sandbox guard.
+func (p *picker) askCredits() {
+	fmt.Print("Refresh balance for account number (or q to cancel): ")
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		return
+	}
+	input := strings.TrimSpace(scanner.Text())
+	if input == "" || strings.EqualFold(input, "q") {
+		return
+	}
+	n, err := strconv.Atoi(input)
+	if err != nil || n < 1 || n > len(p.state.Accounts) {
+		fmt.Fprintf(os.Stderr, "invalid selection\n")
+		return
+	}
+	acc := p.state.Accounts[n-1]
+
+	baseURL := credits.BaseURLFromEnv(os.Getenv)
+	sandbox.RequireLoopback(baseURL)
+
+	cfg, err := config.Load(p.mgr.Root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "reading config: %v\n", err)
+		return
+	}
+
+	client := credits.New(baseURL)
+	cache := credits.NewCache(p.mgr.Root)
+	row := fetchBalanceCtx(context.Background(), client, cache, acc, true,
+		time.Duration(cfg.CreditsTTLSeconds())*time.Second)
+
+	p.credits[acc.Key] = credits.Format(row.Entry.Snapshot, row.Status)
+	fmt.Printf("Balance for %s: %s\n", registry.Sanitize(runs.NameForAccount(acc)), p.credits[acc.Key])
 }
