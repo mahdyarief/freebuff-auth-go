@@ -300,7 +300,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 ### Fase 0–1: Fondasi dan paritas
 
 - ☑ **T0 Token store riset** (Context). Sisa: atribut macOS/Linux dari source Bun, dan ADR-0002.
-- ◐ **T1 Bootstrap** (Makefile, module, cmd). Sisa: CI matrix 3 OS.
+- ☑ **T1 Bootstrap** (Makefile, module, cmd) + CI matrix 3 OS (`.github/workflows/ci.yml`: vet, test, harness, build di ubuntu/macos/windows). `GOOS=linux|darwin|windows go vet ./...` hijau.
 - ☑ **T2 `fsx` + `backup`.** Test atomic write dan CopyVerify. Sisa: test junction Windows tanpa admin.
 - ☑ **T3 `tokenstore`.** Test backend file. Sisa: test keychain di belakang `FREEBUFF_AUTH_KEYRING_TEST=1`.
 - ☑ **T4 `freebuff`.** Test `ReadProfile` (port 5 test Rust), `ResolveBinary`. Sisa: PATHEXT, `Exec` exit code/env dengan fake.
