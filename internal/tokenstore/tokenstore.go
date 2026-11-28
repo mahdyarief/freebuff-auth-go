@@ -1,10 +1,11 @@
 package tokenstore
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Store is the interface for token storage backends.
@@ -31,19 +32,15 @@ func NewFileStore(dir string) (*FileStore, error) {
 }
 
 // tokenFilePath returns the path for a credential.
+// It is keyed by a hash of the absolute path: every profile's file is named
+// credentials.json, so the basename alone would make all profiles share one token.
 func (s *FileStore) tokenFilePath(credPath string) string {
-	// Use the basename of the credPath to avoid path separators in filenames
-	base := filepath.Base(credPath)
-	// Sanitize: replace non-alphanumeric with underscore
-	var b strings.Builder
-	for _, r := range base {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('_')
-		}
+	abs, err := filepath.Abs(credPath)
+	if err != nil {
+		abs = credPath
 	}
-	return filepath.Join(s.dir, "token-"+b.String()+".txt")
+	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
+	return filepath.Join(s.dir, "token-"+hex.EncodeToString(sum[:16])+".txt")
 }
 
 func (s *FileStore) Get(credPath string) (string, bool, error) {

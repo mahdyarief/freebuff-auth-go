@@ -19,12 +19,16 @@ func newWincred() (*wincredStore, error) {
 	return &wincredStore{}, nil
 }
 
+// credTarget is the Credential Manager target Freebuff itself uses:
+// "freebuff-cli/<absolute credentials.json path>". The separator is a literal
+// "/" on every OS; filepath.Join would turn it into "\" on Windows and miss
+// every real item.
 func (s *wincredStore) credTarget(credPath string) string {
 	absPath, err := filepath.Abs(credPath)
 	if err != nil {
-		return filepath.Join(credService, credPath)
+		absPath = credPath
 	}
-	return filepath.Join(credService, absPath)
+	return credService + "/" + absPath
 }
 
 func (s *wincredStore) Get(credPath string) (string, bool, error) {

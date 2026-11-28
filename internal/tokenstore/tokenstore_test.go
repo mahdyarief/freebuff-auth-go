@@ -1,6 +1,7 @@
 package tokenstore
 
 import (
+	"path/filepath"
 	"testing"
 )
 
@@ -65,5 +66,28 @@ func TestResolveStore_FileBackend(t *testing.T) {
 	}
 	if s == nil {
 		t.Fatal("expected non-nil store")
+	}
+}
+
+// Every profile's file is called credentials.json; the file backend must still
+// keep one token per profile.
+func TestFileStore_KeysByFullPath(t *testing.T) {
+	s, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(t.TempDir(), "credentials.json")
+	b := filepath.Join(t.TempDir(), "credentials.json")
+	if err := s.Set(a, "tok-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set(b, "tok-b"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{a: "tok-a", b: "tok-b"} {
+		got, ok, err := s.Get(path)
+		if err != nil || !ok || got != want {
+			t.Fatalf("Get(%s) = %q, %v, %v; want %q", path, got, ok, err, want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/tokenstore"
 	"io"
 	"io/fs"
 	"os"
@@ -244,9 +245,25 @@ func writeSecureFile(path string, content []byte) error {
 	return nil
 }
 
+// useTokenStore reports whether tokens go through internal/tokenstore: always
+// on Windows (Credential Manager) and macOS (Keychain), and everywhere when the
+// file backend is forced (tests, sandbox). Linux keeps the secret-tool path
+// below because it must write Bun.secrets' schema for Freebuff to read it back.
+func useTokenStore() bool {
+	return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || os.Getenv("FREEBUFF_AUTH_STORAGE") == "file"
+}
+
 func getKeychainToken(credPath string) (string, bool) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return "", false
+	if useTokenStore() {
+		store, err := tokenstore.ResolveStore()
+		if err != nil {
+			return "", false
+		}
+		tok, ok, err := store.Get(credPath)
+		if err != nil || !ok || strings.TrimSpace(tok) == "" {
+			return "", false
+		}
+		return strings.TrimSpace(tok), true
 	}
 	args := []string{"lookup", "service", "freebuff-cli", "account", credPath}
 	cmd, err := exec.LookPath("secret-tool")
@@ -265,8 +282,12 @@ func getKeychainToken(credPath string) (string, bool) {
 }
 
 func setKeychainToken(credPath, token string) error {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return nil
+	if useTokenStore() {
+		store, err := tokenstore.ResolveStore()
+		if err != nil {
+			return err
+		}
+		return store.Set(credPath, token)
 	}
 	bin := "secret-tool"
 	if _, err := exec.LookPath(bin); err != nil {
@@ -274,7 +295,6 @@ func setKeychainToken(credPath, token string) error {
 	}
 	cmd := exec.Command(bin, "store", "--label=freebuff-cli/"+credPath, "service", "freebuff-cli", "account", credPath, "xdg:schema", "com.oven-sh.bun.Secret")
 	cmd.Stdin = strings.NewReader(token)
-	_ = cmd.Run()
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("secret-tool exited with status: %w", err)
 	}
