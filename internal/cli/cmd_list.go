@@ -129,7 +129,7 @@ func (a *App) printAccountList(mgr *registry.Manager, state *registry.State, row
 
 	legend := []string{s.Green(ui.SymActive) + " active"}
 	if bucks != nil {
-		legend = append(legend, "Bucks = Freebucks you can spend now", s.Dim("*")+" cached")
+		legend = append(legend, "Bucks = Freebucks you can spend now", "Hours = Bucks ÷ 5, as Freebuff shows it", s.Dim("*")+" cached")
 	}
 	s.Printf("  %s\n", s.Dim(strings.Join(legend, "   ")))
 	if sharedNote != "" {

@@ -1,21 +1,29 @@
 # freebuff-auth-go
 
+[![npm](https://img.shields.io/npm/v/freebuff-auth?logo=npm&label=npm)](https://www.npmjs.com/package/freebuff-auth)
+[![CI](https://github.com/mahdyarief/freebuff-auth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/mahdyarief/freebuff-auth-go/actions/workflows/ci.yml)
+[![license](https://img.shields.io/npm/l/freebuff-auth)](LICENSE)
+
 freebuff-auth using Go: a multi-account manager for the official Freebuff CLI.
 
 Keep several Freebuff accounts on one machine, run them side by side in
-different terminals, see every account's Freebucks at a glance, and (if you
-want) share one chat history between them.
+different terminals, see every account's Freebucks (and the hours they buy) at
+a glance, and (if you want) share one chat history between them.
+
+```bash
+npm install -g freebuff-auth
+```
 
 ```text
 $ freebuff-auth list
 freebuff-auth  3 accounts · history per account
 
-     #  NAME      EMAIL              BUCKS  SESSION  ADDED
-  ●  1  work      alice@example.com     42  running  2026-11-28
-     2  personal  bob@example.com        0           2026-11-28
-     3  —         carol@example.org  !auth           2026-11-28
+     #  NAME      EMAIL              BUCKS  HOURS  SESSION  ADDED
+  ●  1  work      alice@example.com     42   8:24  running  2026-11-28
+     2  personal  bob@example.com        0   0:00           2026-11-28
+     3  —         carol@example.org  !auth                  2026-11-28
 
-  ● active   Bucks = Freebucks you can spend now   * cached
+  ● active   Bucks = Freebucks you can spend now   Hours = Bucks ÷ 5, as Freebuff shows it   * cached
 
   › freebuff-auth run -a <name>  run any account, in parallel
   › freebuff-switch              pick and switch interactively
@@ -51,8 +59,8 @@ freebuff-auth  3 accounts · history per account
   `rotate` and `run` do the same from scripts.
 - **Friendly names.** `rename <account> <name>` sets a display name. Profile
   folders are never renamed, so the OS keychain keeps working.
-- **Freebucks at a glance.** `list` shows a Bucks column and `credits` shows the
-  daily pool, wallet and monthly bonus per account.
+- **Freebucks at a glance.** `list` shows Bucks and the hours they buy;
+  `credits` shows the daily pool, wallet and monthly bonus per account.
 - **Shared chat history (opt-in).** `history enable` makes `/history` and
   `--continue` see the same chats from every account.
 - **Safe by default.** A registry backup is taken before every change, tokens
@@ -60,26 +68,73 @@ freebuff-auth  3 accounts · history per account
 
 ## Install
 
-You need the official Freebuff CLI (`freebuff`) on your `PATH`
-(`npm install -g freebuff`).
+### 1. Requirements
 
-**npm** (Windows, macOS, Linux; x64 and arm64):
+- **Node.js 18 or newer** (only to install; the tool itself is a native Go binary).
+- **The official Freebuff CLI** on your `PATH`:
+
+  ```bash
+  npm install -g freebuff
+  ```
+
+### 2. Install freebuff-auth from npm
 
 ```bash
 npm install -g freebuff-auth
+```
+
+Check it:
+
+```text
+$ freebuff-auth --version
+freebuff-auth 0.1.1
+```
+
+This installs two commands, `freebuff-auth` and `freebuff-switch`, on Windows,
+macOS and Linux (x64 and arm64). The single
+[`freebuff-auth`](https://www.npmjs.com/package/freebuff-auth) package carries
+the prebuilt binary for every platform and runs the one for your machine: no
+install script (so `--ignore-scripts` works), no dependencies, nothing
+downloaded after install.
+
+Try it once without installing: `npx freebuff-auth list`.
+
+Using pnpm, Yarn or Bun instead:
+
+```bash
+pnpm add -g freebuff-auth
+yarn global add freebuff-auth
+bun add -g freebuff-auth
+```
+
+### 3. Update
+
+```bash
+npm install -g freebuff-auth@latest
 freebuff-auth --version
 ```
 
-This installs two commands, `freebuff-auth` and `freebuff-switch`. The package
-ships the prebuilt Go binary for Windows, macOS and Linux (x64 and arm64) and
-runs the one for your machine. There is no install script, so `--ignore-scripts`
-works, and nothing is downloaded after install.
+Your accounts and settings live outside the package (see
+[Where your data lives](#where-your-data-lives)), so updating never touches them.
+Release notes are on [GitHub Releases](https://github.com/mahdyarief/freebuff-auth-go/releases).
 
-**Try it without installing:** `npx freebuff-auth list`
+### 4. Verify the package (optional)
 
-**Prebuilt binaries:** download the archive for your platform from
+Every npm release is built and published by GitHub Actions from a tagged commit,
+with [npm provenance](https://docs.npmjs.com/generating-provenance-statements):
+
+```bash
+npm audit signatures
+```
+
+The npm page shows the "Provenance" badge with the exact commit and workflow run.
+
+### Other ways to install
+
+**Prebuilt archives:** download the archive for your platform from
 [GitHub Releases](https://github.com/mahdyarief/freebuff-auth-go/releases), check
-it against `checksums.txt`, and put both binaries on your `PATH`.
+it against `checksums.txt`, and put `freebuff-auth` and `freebuff-switch` on
+your `PATH`.
 
 **From source (Go 1.24+):**
 
@@ -93,7 +148,7 @@ go install github.com/mahdyarief/freebuff-auth-go/cmd/freebuff-switch@latest
 ```bash
 freebuff-auth login --alias work       # log in account #1 in its own profile
 freebuff-auth login --alias personal   # log in account #2
-freebuff-auth list                     # accounts, Bucks, running sessions
+freebuff-auth list                     # accounts, Bucks/hours, running sessions
 freebuff-auth run -a work              # Freebuff as "work" in this terminal
 freebuff-auth run -a personal          # …and as "personal" in another one
 ```
@@ -111,9 +166,9 @@ Already logged in with plain `freebuff`? Register that profile as-is with
 $ freebuff-switch
 Switch account  3 accounts
 
-    #  NAME      EMAIL              BUCKS  STATUS
-  › 1  work      alice@example.com     42  ● active
-    2  personal  bob@example.com        0
+    #  NAME      EMAIL              BUCKS  HOURS  STATUS
+  › 1  work      alice@example.com     42   8:24  ● active
+    2  personal  bob@example.com        0   0:00
     3  —         carol@example.org  !auth
 
   ↑↓ move · enter select · r rename · d remove · c refresh bucks · q quit
@@ -137,11 +192,11 @@ request on its own: Bucks come from the local cache until you press `c`.
 ```text
 $ freebuff-auth credits --all
 work  alice@example.com
-  Spendable   42 Freebucks
-  Daily pool  ███████░░░░░░░░░  42 of 100 left
+  Spendable   42 Freebucks  ·  8:24 hours
+  Daily pool  ███████░░░░░░░░░  42 of 100 left  (8:24 of 20:00 h)
   Resets      in 5h 12m (07:00)
   Streak      +5 today
-  Wallet      0  monthly bonus 10
+  Wallet      0  (0:00 h)  monthly bonus 10
 
 carol@example.org
   ✗ The server rejected this account's token (401/403).
@@ -325,6 +380,17 @@ heartbeat, instance or device-signature headers. Values are cached for 60 s in
 | `!auth` | The server rejected the token: log the account in again |
 | `∞` | Quota exempt |
 | `—` | Not fetched yet, or no balance in the response |
+
+### Bucks and hours
+
+Freebuff itself shows balances as **hours**: 1 hour = 5 Freebucks, which is an
+hour on the cheapest metered model. The HOURS column and `credits` use the same
+rule, as `hours:minutes`, rounded down (`15` Bucks → `3:00`, `1` Buck → `0:12`).
+A pricier model uses balance faster: a "3x" model uses 3 hours of balance per
+hour of session, so `3:00` of balance lasts one hour on it. Per-model prices
+are set by the server and shown in Freebuff's model picker. In `--json`, both
+`list` and `credits` add `"minutes"` (spendable balance in whole minutes, or
+`null` when there is no usable number).
 
 Each `list` makes one request per account from your IP, which is a possible
 correlation signal; that is why `--no-credits` and `"credits": {"in_list": false}`

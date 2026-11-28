@@ -98,6 +98,9 @@ func (a *App) listBalances(mgr *registry.Manager, accounts []registry.Account, n
 			"display": display[res.key],
 			"balance": res.entry.Snapshot,
 		}
+		if total, ok := res.entry.Snapshot.Total(); ok && res.row.Status != credits.StatusAuth {
+			balancesJSON[res.key]["minutes"] = credits.Minutes(total)
+		}
 		if res.note != "" {
 			note = res.note
 		}

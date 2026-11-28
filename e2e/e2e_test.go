@@ -341,6 +341,15 @@ func TestJ14_J16_BucksColumnAndTokenSafety(t *testing.T) {
 			t.Fatalf("row for %s has no Bucks %q: %q\n%s", name, want, row, out)
 		}
 	}
+	// HOURS is Bucks / 5 as hours:minutes, the way Freebuff shows balances.
+	for name, want := range map[string]string{"rich": "8:24", "empty": "0:00"} {
+		if row := tableRow(out, name); !strings.Contains(" "+row+" ", " "+want+" ") {
+			t.Fatalf("row for %s has no Hours %q: %q\n%s", name, want, row, out)
+		}
+	}
+	if row := tableRow(out, "revoked"); strings.Contains(row, ":") {
+		t.Fatalf("a revoked token must not show hours: %q", row)
+	}
 
 	// J16: no token in any output, and credentials are untouched.
 	for _, token := range []string{"fake-token-user-42", "fake-token-user-0", "fake-token-user-x"} {

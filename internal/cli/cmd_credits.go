@@ -163,6 +163,7 @@ func (a *App) cmdCredits(mgr *registry.Manager) error {
 				"email":   row.Account.Email,
 				"status":  string(row.Status),
 				"display": credits.Format(row.Entry.Snapshot, row.Status),
+				"minutes": minutesOrNil(row),
 				"credits": row.Entry.Snapshot,
 			})
 		}
@@ -210,15 +211,23 @@ func printBalance(s *ui.Stream, row balanceRow) {
 	}
 
 	total := credits.Format(snap, row.Status)
+	// One KV block for the whole card so every label lines up.
+	var pairs [][2]string
 	if snap.QuotaExempt {
-		s.KV([2]string{"Spendable", s.Accent("∞") + "  " + s.Dim("quota exempt")})
+		pairs = append(pairs, [2]string{"Spendable", s.Accent("∞") + "  " + s.Dim("quota exempt")})
 	} else {
-		s.KV([2]string{"Spendable", s.Bold(styleBucks(s, total)) + " " + s.Dim("Freebucks")})
+		spend := s.Bold(styleBucks(s, total)) + " " + s.Dim("Freebucks")
+		if h := credits.HoursCell(total); h != "" {
+			spend += "  " + s.Dim(ui.SymDot) + "  " + s.Bold(strings.TrimSuffix(h, "*")) + " " + s.Dim("hours")
+		}
+		pairs = append(pairs, [2]string{"Spendable", spend})
 	}
 
-	pairs := [][2]string{}
 	if d := snap.Daily; d != nil {
 		pool := numOrNA(d.Remaining) + " of " + numOrNA(d.Limit) + " left"
+		if d.Remaining != nil && d.Limit != nil {
+			pool += s.Dim("  (" + credits.HoursClock(*d.Remaining) + " of " + credits.HoursClock(*d.Limit) + " h)")
+		}
 		if d.Remaining != nil && d.Limit != nil && *d.Limit > 0 {
 			pool = meter(s, *d.Remaining / *d.Limit) + "  " + pool
 		}
@@ -232,6 +241,9 @@ func printBalance(s *ui.Stream, row balanceRow) {
 	}
 	if w := snap.Wallet; w != nil {
 		wallet := numOrNA(w.Balance)
+		if w.Balance != nil {
+			wallet += s.Dim("  (" + credits.HoursClock(*w.Balance) + " h)")
+		}
 		if w.MonthlyBonus != nil && *w.MonthlyBonus > 0 {
 			wallet += s.Dim("  monthly bonus " + numOrNA(w.MonthlyBonus))
 		}
@@ -311,4 +323,17 @@ func strOrNA(s string) string {
 		return "n/a"
 	}
 	return s
+}
+
+// minutesOrNil is the spendable balance in minutes for JSON, or null when
+// there is no usable number (auth failure, no balance).
+func minutesOrNil(row balanceRow) interface{} {
+	if row.Status == credits.StatusAuth {
+		return nil
+	}
+	total, ok := row.Entry.Snapshot.Total()
+	if !ok {
+		return nil
+	}
+	return credits.Minutes(total)
 }

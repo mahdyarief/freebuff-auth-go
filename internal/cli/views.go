@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/credits"
 	"strings"
 	"time"
 
@@ -28,6 +29,22 @@ func styleBucks(s *ui.Stream, v string) string {
 		return s.Yellow("0")
 	default:
 		return s.Green(v)
+	}
+}
+
+// styleHours renders the hours cell beside Bucks ("3:00", cached "3:00*").
+// Cells without a number stay blank so "—"/"!auth" are only shown once.
+func styleHours(s *ui.Stream, bucks string) string {
+	h := credits.HoursCell(bucks)
+	switch {
+	case h == "":
+		return ""
+	case h == "∞":
+		return s.Accent(h)
+	case strings.HasSuffix(h, "*"):
+		return strings.TrimSuffix(h, "*") + s.Dim("*")
+	default:
+		return h
 	}
 }
 
@@ -72,7 +89,7 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		{Header: "EMAIL", Max: 32},
 	}
 	if o.balances != nil {
-		cols = append(cols, ui.Column{Header: "BUCKS", Align: ui.Right})
+		cols = append(cols, ui.Column{Header: "BUCKS", Align: ui.Right}, ui.Column{Header: "HOURS", Align: ui.Right})
 	}
 	cols = append(cols, ui.Column{Header: "SESSION"}, ui.Column{Header: "ADDED"})
 
@@ -96,7 +113,7 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		}
 		row := []string{marker, s.Dim(fmt.Sprint(AccountNumber(state, acc.Key))), name, email}
 		if o.balances != nil {
-			row = append(row, styleBucks(s, o.balances[acc.Key]))
+			row = append(row, styleBucks(s, o.balances[acc.Key]), styleHours(s, o.balances[acc.Key]))
 		}
 		session := ""
 		if n := o.running[acc.Key]; n == 1 {

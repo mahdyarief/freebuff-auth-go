@@ -167,6 +167,7 @@ func (p *picker) tableLines(s *ui.Stream, cursor int) []string {
 		{Header: "NAME"},
 		{Header: "EMAIL"},
 		{Header: "BUCKS", Align: ui.Right},
+		{Header: "HOURS", Align: ui.Right},
 		{Header: "STATUS"},
 	}}
 	for i, acc := range p.state.Accounts {
@@ -190,7 +191,7 @@ func (p *picker) tableLines(s *ui.Stream, cursor int) []string {
 			status = append(status, s.Green("running"))
 		}
 		t.Rows = append(t.Rows, []string{
-			s.Dim(fmt.Sprint(i + 1)), name, email, styleBucks(s, p.credits[acc.Key]), strings.Join(status, s.Dim(" · ")),
+			s.Dim(fmt.Sprint(i + 1)), name, email, styleBucks(s, p.credits[acc.Key]), styleHours(s, p.credits[acc.Key]), strings.Join(status, s.Dim(" · ")),
 		})
 	}
 	return strings.Split(strings.TrimRight(t.Render(s), "\n"), "\n")
