@@ -31,11 +31,11 @@ jobs:
 
       - name: go test (sandboxed)
         shell: bash
-        run: scripts/sandbox.sh go test -count=1 ./...
+        run: bash scripts/sandbox.sh go test -count=1 ./...
 
       - name: harness
         shell: bash
-        run: scripts/sandbox.sh go test -count=1 -run TestRepositoryPassesHarness ./internal/harness
+        run: bash scripts/sandbox.sh go test -count=1 -run TestRepositoryPassesHarness ./internal/harness
 
       - name: build
         run: go build ./...
@@ -46,6 +46,6 @@ jobs:
       - name: npm install smoke (this OS, snapshot version)
         shell: bash
         run: |
-          scripts/release-build.sh v0.0.0-ci
+          bash scripts/release-build.sh v0.0.0-ci
           node npm/scripts/build-npm.mjs --version 0.0.0-ci
-          scripts/sandbox.sh npm/scripts/smoke.sh 0.0.0-ci
+          bash scripts/sandbox.sh bash npm/scripts/smoke.sh 0.0.0-ci

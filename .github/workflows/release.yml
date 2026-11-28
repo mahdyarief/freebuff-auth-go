@@ -37,7 +37,7 @@ jobs:
         run: go vet ./...
       - name: go test (sandboxed)
         shell: bash
-        run: scripts/sandbox.sh go test -count=1 ./...
+        run: bash scripts/sandbox.sh go test -count=1 ./...
       - name: npm packaging tests
         run: node --test npm/test/npm.test.mjs
 
@@ -78,13 +78,13 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Build binaries, archives, checksums
-        run: scripts/release-build.sh "${{ steps.v.outputs.tag }}"
+        run: bash scripts/release-build.sh "${{ steps.v.outputs.tag }}"
 
       - name: Build npm package
         run: node npm/scripts/build-npm.mjs --version "${{ steps.v.outputs.version }}"
 
       - name: Smoke-test the npm install (linux-x64, sandboxed)
-        run: scripts/sandbox.sh npm/scripts/smoke.sh "${{ steps.v.outputs.version }}"
+        run: bash scripts/sandbox.sh bash npm/scripts/smoke.sh "${{ steps.v.outputs.version }}"
 
       - name: GitHub release
         shell: bash
@@ -107,4 +107,4 @@ jobs:
       - name: Publish to npm
         env:
           PROVENANCE: '1'
-        run: npm/scripts/publish.sh "${{ steps.v.outputs.version }}"
+        run: bash npm/scripts/publish.sh "${{ steps.v.outputs.version }}"

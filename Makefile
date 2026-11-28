@@ -4,7 +4,7 @@
 
 GO      ?= go
 PKG     := github.com/mahdyarief/freebuff-auth-go
-SANDBOX := scripts/sandbox.sh
+SANDBOX := bash scripts/sandbox.sh
 
 .PHONY: help build vet test harness e2e verify cross-vet smoke verify-full test-ci docs clean _smoke-internal \
 	dist npm-test npm-build npm-smoke npm-publish-dry-run release-check release
@@ -100,7 +100,7 @@ _need-version:
 	@if [ -z "$(VERSION)" ]; then echo "set VERSION, e.g. make $(MAKECMDGOALS) VERSION=v0.1.0"; exit 2; fi
 
 dist: _need-version
-	scripts/release-build.sh $(VERSION)
+	bash scripts/release-build.sh $(VERSION)
 
 npm-test:
 	node --test npm/test/npm.test.mjs
@@ -109,17 +109,17 @@ npm-build: _need-version
 	node npm/scripts/build-npm.mjs --version $(VERSION)
 
 npm-smoke: _need-version
-	$(SANDBOX) npm/scripts/smoke.sh $(VERSION)
+	$(SANDBOX) bash npm/scripts/smoke.sh $(VERSION)
 
 npm-publish-dry-run: _need-version
-	DRY_RUN=1 npm/scripts/publish.sh $(VERSION)
+	DRY_RUN=1 bash npm/scripts/publish.sh $(VERSION)
 
 release-check: _need-version verify-full dist npm-test npm-build npm-smoke npm-publish-dry-run
 	@echo "=== release-check $(VERSION): ready to tag (nothing was published) ==="
 
 # Asks before pushing the tag. YES=1 skips the prompt.
 release: _need-version
-	scripts/release-tag.sh $(VERSION)
+	bash scripts/release-tag.sh $(VERSION)
 
 clean:
 	rm -rf bin/ dist/ npm/out/
