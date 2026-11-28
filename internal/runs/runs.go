@@ -32,9 +32,13 @@ func (r RunRecord) Path() string {
 	return filepath.Join(r.dir(), fmt.Sprintf("%d.json", r.PID))
 }
 
-func (r RunRecord) dir() string {
-	root := os.Getenv("FREEBUFF_AUTH_HOME")
-	if root == "" {
+func (r RunRecord) dir() string { return runDir() }
+
+// runDir is <home>/run, with the home resolved exactly like the registry's.
+// Empty only when no home can be resolved (no HOME/USERPROFILE).
+func runDir() string {
+	root, err := registry.RootFromEnv()
+	if err != nil {
 		return ""
 	}
 	return filepath.Join(root, "run")
@@ -45,13 +49,10 @@ type Store struct {
 	root string
 }
 
-// NewStore returns a run store rooted at FREEBUFF_AUTH_HOME/run.
+// NewStore returns the run store at <home>/run, where <home> is
+// FREEBUFF_AUTH_HOME or ~/.config/freebuff-auth (registry.RootFromEnv).
 func NewStore() *Store {
-	root := os.Getenv("FREEBUFF_AUTH_HOME")
-	if root == "" {
-		return &Store{}
-	}
-	return &Store{root: filepath.Join(root, "run")}
+	return &Store{root: runDir()}
 }
 
 func (s *Store) dir() string { return s.root }
@@ -59,7 +60,7 @@ func (s *Store) dir() string { return s.root }
 // EnsureRoot creates the run directory (0700) if needed.
 func (s *Store) EnsureRoot() error {
 	if s.root == "" {
-		return fmt.Errorf("FREEBUFF_AUTH_HOME not set")
+		return fmt.Errorf("cannot resolve the freebuff-auth home: set HOME (or USERPROFILE), or FREEBUFF_AUTH_HOME")
 	}
 	return ensureRunDir(s.root)
 }

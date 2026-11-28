@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/sandbox"
@@ -62,19 +60,7 @@ func Run(args []string) error {
 	}
 
 	// Ensure run directory exists for session tracking.
-	if err := initRunDir(); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("init run dir: %w", err)
-	}
-
 	return app.dispatch(mgr)
-}
-
-func initRunDir() error {
-	home := os.Getenv("FREEBUFF_AUTH_HOME")
-	if home == "" {
-		return nil
-	}
-	return os.MkdirAll(filepath.Join(home, "run"), 0o700)
 }
 
 type App struct {

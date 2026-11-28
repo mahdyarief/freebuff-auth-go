@@ -80,19 +80,30 @@ func DefaultOriginalDir() (string, error) {
 	return filepath.Join(h, ".config", "manicode"), nil
 }
 
-func FromEnv() (*Manager, error) {
+// RootFromEnv is the freebuff-auth home: FREEBUFF_AUTH_HOME when set, else
+// ~/.config/freebuff-auth. Every package that stores state under the home
+// (registry, run records, caches) must resolve it here so they agree.
+func RootFromEnv() (string, error) {
 	var root string
 	if v := os.Getenv("FREEBUFF_AUTH_HOME"); v != "" {
 		root = v
 	} else {
 		h, err := HomeDir()
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		root = filepath.Join(h, ".config", "freebuff-auth")
 	}
 	if !filepath.IsAbs(root) {
-		return nil, fmt.Errorf("FREEBUFF_AUTH_HOME must be an absolute path")
+		return "", fmt.Errorf("FREEBUFF_AUTH_HOME must be an absolute path")
+	}
+	return root, nil
+}
+
+func FromEnv() (*Manager, error) {
+	root, err := RootFromEnv()
+	if err != nil {
+		return nil, err
 	}
 	orig, err := DefaultOriginalDir()
 	if err != nil {
