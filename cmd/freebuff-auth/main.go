@@ -7,7 +7,8 @@ import (
 )
 
 func main() {
-	args := os.Args[1:]
+	// EntryArgs handles the hidden --as-freebuff-switch used by the npm launcher.
+	args := cli.EntryArgs(os.Args[1:])
 	if err := cli.Run(args); err != nil {
 		cli.PrintError(err, args)
 		os.Exit(cli.ExitCodeFor(err))

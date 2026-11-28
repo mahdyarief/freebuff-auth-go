@@ -1,17 +1,24 @@
 #!/usr/bin/env node
-// Assemble the npm packages from the Go binaries produced by
+// Assemble the single npm package from the Go binaries produced by
 // scripts/release-build.sh.
 //
-//   node npm/scripts/build-npm.mjs --version 0.1.0 [--dist dist] [--out npm/out] [--only win32-x64]
+//   node npm/scripts/build-npm.mjs --version 0.1.0 [--dist dist] [--out npm/out]
 //
 // Produces:
-//   <out>/freebuff-auth-<platform>-<arch>/   one per target: package.json (os/cpu), bin/<binaries>
-//   <out>/freebuff-auth/                     launcher, optionalDependencies pinned to the same version
+//   <out>/freebuff-auth/                   the package tree (for inspection)
+//   <out>/freebuff-auth-<version>.tgz      the tarball that gets published
 //
-// Publish order: every platform package first, then freebuff-auth.
+// One package carries every platform: vendor/<platform>-<arch>/freebuff-auth[.exe].
+// freebuff-switch is a JS launcher that runs the same binary with a hidden flag,
+// so each platform needs only one binary.
+//
+// The tarball is written here rather than with `npm pack` so file modes are
+// exact (0755 for binaries and launchers) even when publishing from Windows,
+// which has no exec bit to preserve.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,116 +33,149 @@ export const PLATFORMS = {
   'win32-arm64': { os: 'win32', cpu: 'arm64', goos: 'windows', goarch: 'arm64' },
 };
 
-export const MAIN_NAME = 'freebuff-auth';
-const BINARIES = ['freebuff-auth', 'freebuff-switch'];
+export const NAME = 'freebuff-auth';
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const OUT_MARKER = '.freebuff-auth-npm-out';
 
-const common = {
-  license: 'MIT',
-  author: 'mahdyarief',
-  homepage: 'https://github.com/mahdyarief/freebuff-auth-go#readme',
-  repository: { type: 'git', url: 'git+https://github.com/mahdyarief/freebuff-auth-go.git' },
-  bugs: { url: 'https://github.com/mahdyarief/freebuff-auth-go/issues' },
-};
-
-export function platformPackageName(key) {
-  return `${MAIN_NAME}-${key}`;
-}
-
-export function mainManifest(version, keys = Object.keys(PLATFORMS)) {
+export function manifest(version) {
   return {
-    name: MAIN_NAME,
+    name: NAME,
     version,
     description:
       'Multi-account manager for the Freebuff CLI: switch accounts, run them in parallel, share chat history, see Freebucks balances.',
     keywords: ['freebuff', 'codebuff', 'cli', 'multi-account', 'account-switcher'],
-    ...common,
+    license: 'MIT',
+    author: 'mahdyarief',
+    homepage: 'https://github.com/mahdyarief/freebuff-auth-go#readme',
+    repository: { type: 'git', url: 'git+https://github.com/mahdyarief/freebuff-auth-go.git' },
+    bugs: { url: 'https://github.com/mahdyarief/freebuff-auth-go/issues' },
     bin: {
       'freebuff-auth': 'bin/freebuff-auth.js',
       'freebuff-switch': 'bin/freebuff-switch.js',
     },
-    files: ['bin', 'lib', 'README.md', 'LICENSE'],
+    files: ['bin', 'lib', 'vendor', 'README.md', 'LICENSE'],
+    os: [...new Set(Object.values(PLATFORMS).map((p) => p.os))],
+    cpu: [...new Set(Object.values(PLATFORMS).map((p) => p.cpu))],
     engines: { node: '>=18' },
-    optionalDependencies: Object.fromEntries(keys.map((k) => [platformPackageName(k), version])),
   };
 }
 
-export function platformManifest(version, key) {
-  const p = PLATFORMS[key];
-  return {
-    name: platformPackageName(key),
-    version,
-    description: `Prebuilt ${p.goos}/${p.goarch} binaries for freebuff-auth. Install "freebuff-auth" instead.`,
-    ...common,
-    os: [p.os],
-    cpu: [p.cpu],
-    files: ['bin', 'README.md', 'LICENSE'],
-    preferUnplugged: true,
-  };
+export function tarballName(version) {
+  return `${NAME}-${version}.tgz`;
 }
 
-function writeJSON(file, value) {
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+// ---- minimal ustar writer -------------------------------------------------
+
+// npm's own fixed mtime (1985-10-26T08:15:00Z) keeps tarballs reproducible.
+const MTIME = 499162500;
+
+function octal(value, width) {
+  return value.toString(8).padStart(width - 1, '0') + '\0';
 }
 
-function copy(src, dst, mode) {
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(src, dst);
-  if (mode) fs.chmodSync(dst, mode);
+function tarHeader(name, size, mode) {
+  if (Buffer.byteLength(name) > 100) throw new Error(`build-npm: path too long for tar: ${name}`);
+  const h = Buffer.alloc(512, 0);
+  h.write(name, 0, 100, 'utf8');
+  h.write(octal(mode, 8), 100, 8, 'ascii');
+  h.write(octal(0, 8), 108, 8, 'ascii'); // uid
+  h.write(octal(0, 8), 116, 8, 'ascii'); // gid
+  h.write(octal(size, 12), 124, 12, 'ascii');
+  h.write(octal(MTIME, 12), 136, 12, 'ascii');
+  h.fill(0x20, 148, 156); // checksum placeholder: spaces
+  h.write('0', 156, 1, 'ascii'); // regular file
+  h.write('ustar\0', 257, 6, 'ascii');
+  h.write('00', 263, 2, 'ascii');
+  let sum = 0;
+  for (const b of h) sum += b;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+  return h;
 }
 
-function copyDir(src, dst) {
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const s = path.join(src, entry.name);
-    const d = path.join(dst, entry.name);
-    if (entry.isDirectory()) copyDir(s, d);
-    else copy(s, d, entry.name.endsWith('.js') && s.includes(`${path.sep}bin${path.sep}`) ? 0o755 : undefined);
+// tarGz packs [{name, mode, data}] (names relative to "package/").
+export function tarGz(entries) {
+  const parts = [];
+  for (const e of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
+    parts.push(tarHeader(`package/${e.name}`, e.data.length, e.mode), e.data);
+    const pad = (512 - (e.data.length % 512)) % 512;
+    if (pad) parts.push(Buffer.alloc(pad, 0));
   }
+  parts.push(Buffer.alloc(1024, 0));
+  return zlib.gzipSync(Buffer.concat(parts), { level: 9 });
 }
 
-export function build({ version, dist, out, only, mainDir = path.join(repoRoot, 'npm', 'main') }) {
+// readTarGz is the inverse, used by tests to check names and modes.
+export function readTarGz(buf) {
+  const raw = zlib.gunzipSync(buf);
+  const out = [];
+  for (let off = 0; off + 512 <= raw.length; ) {
+    const h = raw.subarray(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const name = h.subarray(0, 100).toString('utf8').replace(/\0.*$/s, '');
+    const mode = parseInt(h.subarray(100, 108).toString('ascii'), 8);
+    const size = parseInt(h.subarray(124, 136).toString('ascii'), 8);
+    out.push({ name, mode, size });
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  return out;
+}
+
+// ---- build ----------------------------------------------------------------
+
+function listFiles(dir, base = dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listFiles(p, base));
+    else files.push(path.relative(base, p).split(path.sep).join('/'));
+  }
+  return files;
+}
+
+function isExecutable(rel) {
+  return rel.startsWith('vendor/') || (rel.startsWith('bin/') && rel.endsWith('.js'));
+}
+
+export function build({ version, dist, out, mainDir = path.join(repoRoot, 'npm', 'main') }) {
   version = String(version || '').replace(/^v/, '');
   if (!SEMVER.test(version)) throw new Error(`build-npm: "${version}" is not a semver version`);
-  const keys = only ? only.split(',') : Object.keys(PLATFORMS);
-  for (const k of keys) if (!PLATFORMS[k]) throw new Error(`build-npm: unknown platform "${k}"`);
 
   // Only ever clear our own output directory.
   if (fs.existsSync(out)) {
-    const marker = path.join(out, '.freebuff-auth-npm-out');
-    if (!fs.existsSync(marker)) throw new Error(`build-npm: refusing to clear ${out} (not a build-npm output dir)`);
+    if (!fs.existsSync(path.join(out, OUT_MARKER))) {
+      throw new Error(`build-npm: refusing to clear ${out} (not a build-npm output dir)`);
+    }
     fs.rmSync(out, { recursive: true, force: true });
   }
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, '.freebuff-auth-npm-out'), '');
+  fs.writeFileSync(path.join(out, OUT_MARKER), '');
 
-  const license = path.join(repoRoot, 'LICENSE');
-  const built = [];
+  const pkgDir = path.join(out, NAME);
+  const put = (rel, data) => {
+    const dst = path.join(pkgDir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, data);
+  };
 
-  for (const key of keys) {
-    const p = PLATFORMS[key];
-    const pkgDir = path.join(out, platformPackageName(key));
-    const ext = p.os === 'win32' ? '.exe' : '';
-    for (const bin of BINARIES) {
-      const src = path.join(dist, `${p.goos}_${p.goarch}`, `${bin}${ext}`);
-      if (!fs.existsSync(src)) throw new Error(`build-npm: missing ${src}; run scripts/release-build.sh first`);
-      copy(src, path.join(pkgDir, 'bin', `${bin}${ext}`), 0o755);
-    }
-    writeJSON(path.join(pkgDir, 'package.json'), platformManifest(version, key));
-    fs.writeFileSync(
-      path.join(pkgDir, 'README.md'),
-      `# ${platformPackageName(key)}\n\nPrebuilt \`${p.goos}/${p.goarch}\` binaries for [freebuff-auth](https://www.npmjs.com/package/${MAIN_NAME}).\n\nDo not install this directly: \`npm install -g ${MAIN_NAME}\` picks the right one.\n`
-    );
-    copy(license, path.join(pkgDir, 'LICENSE'));
-    built.push(pkgDir);
+  for (const rel of listFiles(mainDir)) put(rel, fs.readFileSync(path.join(mainDir, ...rel.split('/'))));
+  for (const [key, p] of Object.entries(PLATFORMS)) {
+    const file = p.os === 'win32' ? 'freebuff-auth.exe' : 'freebuff-auth';
+    const src = path.join(dist, `${p.goos}_${p.goarch}`, file);
+    if (!fs.existsSync(src)) throw new Error(`build-npm: missing ${src}; run scripts/release-build.sh first`);
+    put(`vendor/${key}/${file}`, fs.readFileSync(src));
   }
+  put('package.json', `${JSON.stringify(manifest(version), null, 2)}\n`);
+  put('README.md', fs.readFileSync(path.join(repoRoot, 'README.md')));
+  put('LICENSE', fs.readFileSync(path.join(repoRoot, 'LICENSE')));
 
-  const mainOut = path.join(out, MAIN_NAME);
-  copyDir(mainDir, mainOut);
-  writeJSON(path.join(mainOut, 'package.json'), mainManifest(version, Object.keys(PLATFORMS)));
-  copy(path.join(repoRoot, 'README.md'), path.join(mainOut, 'README.md'));
-  copy(license, path.join(mainOut, 'LICENSE'));
-  built.push(mainOut);
-  return built;
+  const entries = listFiles(pkgDir).map((rel) => ({
+    name: rel,
+    mode: isExecutable(rel) ? 0o755 : 0o644,
+    data: fs.readFileSync(path.join(pkgDir, ...rel.split('/'))),
+  }));
+  const tgz = path.join(out, tarballName(version));
+  fs.writeFileSync(tgz, tarGz(entries));
+  return { dir: pkgDir, tgz };
 }
 
 function parseArgs(argv) {
@@ -149,7 +189,6 @@ function parseArgs(argv) {
     if (a === '--version') args.version = next();
     else if (a === '--dist') args.dist = path.resolve(next());
     else if (a === '--out') args.out = path.resolve(next());
-    else if (a === '--only') args.only = next();
     else throw new Error(`build-npm: unknown argument ${a}`);
   }
   return args;
@@ -157,8 +196,10 @@ function parseArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const dirs = build(parseArgs(process.argv.slice(2)));
-    for (const d of dirs) console.log(`package ready: ${path.relative(process.cwd(), d)}`);
+    const { dir, tgz } = build(parseArgs(process.argv.slice(2)));
+    const mb = (fs.statSync(tgz).size / 1024 / 1024).toFixed(1);
+    console.log(`package ready: ${path.relative(process.cwd(), dir)}`);
+    console.log(`tarball ready: ${path.relative(process.cwd(), tgz)} (${mb} MB)`);
   } catch (err) {
     console.error(err.message);
     process.exit(1);

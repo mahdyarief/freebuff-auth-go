@@ -1,7 +1,8 @@
 'use strict';
 
-// Maps the running Node platform to the npm package that carries the prebuilt
-// Go binary. Keep in sync with npm/scripts/build-npm.mjs (PLATFORMS).
+// Maps the running Node platform to the prebuilt Go binary shipped inside this
+// package under vendor/<platform>-<arch>/. Keep in sync with
+// npm/scripts/build-npm.mjs (PLATFORMS).
 
 const path = require('path');
 
@@ -15,13 +16,10 @@ const PLATFORMS = {
 };
 
 const RELEASES_URL = 'https://github.com/mahdyarief/freebuff-auth-go/releases';
+const PACKAGE_ROOT = path.resolve(__dirname, '..');
 
 function platformKey(platform = process.platform, arch = process.arch) {
-  return `${platform}-${arch}`;
-}
-
-function packageName(platform = process.platform, arch = process.arch) {
-  const key = platformKey(platform, arch);
+  const key = `${platform}-${arch}`;
   if (!PLATFORMS[key]) {
     const supported = Object.keys(PLATFORMS).join(', ');
     throw new Error(
@@ -29,32 +27,20 @@ function packageName(platform = process.platform, arch = process.arch) {
         `Build from source: go install github.com/mahdyarief/freebuff-auth-go/cmd/freebuff-auth@latest`
     );
   }
-  return `freebuff-auth-${key}`;
+  return key;
 }
 
-function binaryFile(name, platform = process.platform) {
-  return platform === 'win32' ? `${name}.exe` : name;
+function binaryFile(platform = process.platform) {
+  return platform === 'win32' ? 'freebuff-auth.exe' : 'freebuff-auth';
 }
 
-// resolveBinary returns the absolute path of `name` (freebuff-auth or
-// freebuff-switch) inside the platform package. `resolve` is injectable for tests.
-function resolveBinary(name, opts = {}) {
+// resolveBinary returns the absolute path of the freebuff-auth binary for this
+// platform. Both launchers (freebuff-auth, freebuff-switch) run the same binary.
+function resolveBinary(opts = {}) {
   const platform = opts.platform || process.platform;
   const arch = opts.arch || process.arch;
-  const resolve = opts.resolve || require.resolve;
-  const pkg = packageName(platform, arch);
-  let manifest;
-  try {
-    manifest = resolve(`${pkg}/package.json`);
-  } catch (err) {
-    throw new Error(
-      `freebuff-auth: the platform package "${pkg}" is not installed.\n` +
-        `It is an optionalDependency; reinstall without --omit=optional / --no-optional:\n` +
-        `  npm install -g freebuff-auth\n` +
-        `or download a binary from ${RELEASES_URL}`
-    );
-  }
-  return path.join(path.dirname(manifest), 'bin', binaryFile(name, platform));
+  const root = opts.root || PACKAGE_ROOT;
+  return path.join(root, 'vendor', platformKey(platform, arch), binaryFile(platform));
 }
 
-module.exports = { PLATFORMS, platformKey, packageName, binaryFile, resolveBinary, RELEASES_URL };
+module.exports = { PLATFORMS, platformKey, binaryFile, resolveBinary, RELEASES_URL };

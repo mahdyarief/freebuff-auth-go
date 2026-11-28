@@ -7,22 +7,39 @@
 
 const { spawn } = require('child_process');
 const fs = require('fs');
-const { resolveBinary } = require('./platform');
+const { resolveBinary, RELEASES_URL } = require('./platform');
 
-function run(name) {
+// ensureExecutable restores the exec bit if an unusual install lost it.
+function ensureExecutable(bin) {
+  if (process.platform === 'win32') return;
+  try {
+    const mode = fs.statSync(bin).mode;
+    if ((mode & 0o111) === 0) fs.chmodSync(bin, mode | 0o755);
+  } catch (_) {
+    // spawn reports a clear error below if it still cannot run.
+  }
+}
+
+// run starts the binary with `prefix` (e.g. ['--as-freebuff-switch']) followed
+// by the caller's arguments.
+function run(prefix = []) {
   let bin;
   try {
-    bin = resolveBinary(name);
+    bin = resolveBinary();
   } catch (err) {
     process.stderr.write(`${err.message}\n`);
     process.exit(1);
   }
   if (!fs.existsSync(bin)) {
-    process.stderr.write(`freebuff-auth: binary missing at ${bin}; reinstall the package.\n`);
+    process.stderr.write(
+      `freebuff-auth: binary missing at ${bin}; reinstall with npm install -g freebuff-auth\n` +
+        `or download one from ${RELEASES_URL}\n`
+    );
     process.exit(1);
   }
+  ensureExecutable(bin);
 
-  const child = spawn(bin, process.argv.slice(2), { stdio: 'inherit', windowsHide: false });
+  const child = spawn(bin, [...prefix, ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: false });
 
   // Terminal signals (Ctrl+C) reach the child directly through the shared
   // process group / console. Keep the wrapper alive until the child exits, and

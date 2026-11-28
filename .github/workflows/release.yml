@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag like v0.1.0 (or v0.1.0-rc.1 for a prerelease on npm "next"):
 #   git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
-# No npm token: publishing uses npm trusted publishing (OIDC). Every package
-# must have this repo + release.yml as its Trusted Publisher. See docs/RELEASING.md.
+# No npm token: publishing uses npm trusted publishing (OIDC). The package must
+# have this repo + release.yml as its Trusted Publisher. See docs/RELEASING.md.
 
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
       - name: Build binaries, archives, checksums
         run: scripts/release-build.sh "${{ steps.v.outputs.tag }}"
 
-      - name: Build npm packages
+      - name: Build npm package
         run: node npm/scripts/build-npm.mjs --version "${{ steps.v.outputs.version }}"
 
       - name: Smoke-test the npm install (linux-x64, sandboxed)
@@ -101,9 +101,9 @@ jobs:
             gh release create "$tag" "${assets[@]}" "${flags[@]}"
           fi
 
-      # No token: npm trusts this workflow via OIDC. Each package must list
-      # mahdyarief/freebuff-auth-go + release.yml as a Trusted Publisher on
-      # npmjs.com (see docs/RELEASING.md).
+      # No token: npm trusts this workflow via OIDC. The freebuff-auth package
+      # lists mahdyarief/freebuff-auth-go + release.yml as its Trusted Publisher
+      # on npmjs.com (see docs/RELEASING.md).
       - name: Publish to npm
         env:
           PROVENANCE: '1'

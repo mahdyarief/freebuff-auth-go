@@ -36,3 +36,17 @@ In the picker, type a number and Enter to choose, or:
 Everything else lives in freebuff-auth (see "freebuff-auth help").`)
 	return nil
 }
+
+// AsSwitchFlag makes freebuff-auth behave as freebuff-switch. It is a hidden
+// first argument used by the npm freebuff-switch launcher, so the package only
+// needs one binary per platform.
+const AsSwitchFlag = "--as-freebuff-switch"
+
+// EntryArgs maps the freebuff-auth binary's argv: `--as-freebuff-switch ...`
+// becomes SwitchArgs(...), anything else is unchanged.
+func EntryArgs(args []string) []string {
+	if len(args) > 0 && args[0] == AsSwitchFlag {
+		return SwitchArgs(args[1:])
+	}
+	return args
+}

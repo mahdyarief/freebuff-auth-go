@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# Publish the packages built by npm/scripts/build-npm.mjs.
-# Platform packages go first so freebuff-auth never points at a missing version.
-# Re-runnable: versions already on the registry are skipped.
+# Publish the tarball built by npm/scripts/build-npm.mjs (one package for every
+# platform). Re-runnable: a version already on the registry is skipped.
 #
-#   npm/scripts/publish.sh 0.1.0            # real publish (CI via trusted publishing,
-#                                           # or locally after `npm login`; npm asks for 2FA)
-#   DRY_RUN=1 npm/scripts/publish.sh 0.1.0  # npm publish --dry-run
-#   PROVENANCE=1 ...                        # add --provenance (GitHub Actions OIDC only)
+#   npm/scripts/publish.sh 0.1.0             # real publish (CI via trusted publishing,
+#                                            # or locally after `npm login`; npm asks for 2FA)
+#   DRY_RUN=1 npm/scripts/publish.sh 0.1.0   # npm publish --dry-run
+#   PROVENANCE=1 ...                         # add --provenance (GitHub Actions OIDC only)
+#   OTP=123456 npm/scripts/publish.sh 0.1.0  # pass a 2FA code (non-interactive shells)
 set -euo pipefail
 
 VERSION="${1:?usage: $0 <version>}"
 VERSION="${VERSION#v}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/npm/out"
+NAME="freebuff-auth"
+TGZ="$ROOT/npm/out/$NAME-$VERSION.tgz"
+
+[ -f "$TGZ" ] || { echo "publish: $TGZ not found; run npm/scripts/build-npm.mjs --version $VERSION" >&2; exit 1; }
 
 # Prereleases (0.1.0-rc.1) go to the "next" dist-tag, never "latest".
 TAG="latest"
@@ -21,25 +24,12 @@ case "$VERSION" in *-*) TAG="next" ;; esac
 FLAGS=(--access public --tag "$TAG")
 [ "${PROVENANCE:-}" = "1" ] && FLAGS+=(--provenance)
 [ "${DRY_RUN:-}" = "1" ] && FLAGS+=(--dry-run)
+[ -n "${OTP:-}" ] && FLAGS+=(--otp "$OTP")
 
-PACKAGES=(
-	freebuff-auth-linux-x64 freebuff-auth-linux-arm64
-	freebuff-auth-darwin-x64 freebuff-auth-darwin-arm64
-	freebuff-auth-win32-x64 freebuff-auth-win32-arm64
-	freebuff-auth
-)
+if [ "${DRY_RUN:-}" != "1" ] && npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+	echo "skip: $NAME@$VERSION already published"
+	exit 0
+fi
 
-for pkg in "${PACKAGES[@]}"; do
-	dir="$OUT/$pkg"
-	have="$(node -p "require(process.argv[1]).version" "$dir/package.json")"
-	if [ "$have" != "$VERSION" ]; then
-		echo "publish: $pkg is $have, expected $VERSION; rebuild with build-npm.mjs" >&2
-		exit 1
-	fi
-	if [ "${DRY_RUN:-}" != "1" ] && npm view "$pkg@$VERSION" version >/dev/null 2>&1; then
-		echo "skip: $pkg@$VERSION already published"
-		continue
-	fi
-	echo "publish: $pkg@$VERSION (tag $TAG)"
-	(cd "$dir" && npm publish "${FLAGS[@]}")
-done
+echo "publish: $NAME@$VERSION (tag $TAG, $(du -h "$TGZ" | cut -f1))"
+npm publish "$TGZ" "${FLAGS[@]}"

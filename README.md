@@ -70,10 +70,10 @@ npm install -g freebuff-auth
 freebuff-auth --version
 ```
 
-This installs two commands, `freebuff-auth` and `freebuff-switch`. The prebuilt
-Go binary comes from a per-platform package (`freebuff-auth-<os>-<arch>`) that
-npm picks automatically. There is no install script, so `--ignore-scripts` works.
-Do not use `--omit=optional`, because that skips the binary.
+This installs two commands, `freebuff-auth` and `freebuff-switch`. The package
+ships the prebuilt Go binary for Windows, macOS and Linux (x64 and arm64) and
+runs the one for your machine. There is no install script, so `--ignore-scripts`
+works, and nothing is downloaded after install.
 
 **Try it without installing:** `npx freebuff-auth list`
 

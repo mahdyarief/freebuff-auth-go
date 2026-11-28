@@ -1,11 +1,11 @@
-// node --test npm/test
+// node --test npm/test/npm.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { build, PLATFORMS, mainManifest, platformManifest, platformPackageName } from '../scripts/build-npm.mjs';
+import { build, PLATFORMS, manifest, readTarGz, tarGz, tarballName } from '../scripts/build-npm.mjs';
 
 const require = createRequire(import.meta.url);
 const platform = require('../main/lib/platform.js');
@@ -18,43 +18,53 @@ test('launcher and builder agree on the platform list', () => {
   }
 });
 
-test('packageName maps node platform/arch and rejects unsupported ones', () => {
-  assert.equal(platform.packageName('win32', 'x64'), 'freebuff-auth-win32-x64');
-  assert.equal(platform.packageName('darwin', 'arm64'), 'freebuff-auth-darwin-arm64');
-  assert.throws(() => platform.packageName('freebsd', 'x64'), /no prebuilt binary for freebsd-x64/);
-  assert.throws(() => platform.packageName('linux', 'ia32'), /go install/);
+test('platformKey maps node platform/arch and rejects unsupported ones', () => {
+  assert.equal(platform.platformKey('win32', 'x64'), 'win32-x64');
+  assert.equal(platform.platformKey('darwin', 'arm64'), 'darwin-arm64');
+  assert.throws(() => platform.platformKey('freebsd', 'x64'), /no prebuilt binary for freebsd-x64/);
+  assert.throws(() => platform.platformKey('linux', 'ia32'), /go install/);
 });
 
-test('resolveBinary finds the exe inside the platform package', () => {
-  const fakeResolve = (id) => {
-    assert.equal(id, 'freebuff-auth-win32-x64/package.json');
-    return path.join('/nm', 'freebuff-auth-win32-x64', 'package.json');
-  };
-  const got = platform.resolveBinary('freebuff-switch', { platform: 'win32', arch: 'x64', resolve: fakeResolve });
-  assert.equal(got, path.join('/nm', 'freebuff-auth-win32-x64', 'bin', 'freebuff-switch.exe'));
-});
-
-test('resolveBinary explains a skipped optional dependency', () => {
-  const missing = () => {
-    throw new Error('MODULE_NOT_FOUND');
-  };
-  assert.throws(
-    () => platform.resolveBinary('freebuff-auth', { platform: 'linux', arch: 'x64', resolve: missing }),
-    /--omit=optional[\s\S]*releases/
+test('resolveBinary points into vendor/<platform>-<arch> of this package', () => {
+  const root = path.join('/pkg');
+  assert.equal(
+    platform.resolveBinary({ platform: 'win32', arch: 'x64', root }),
+    path.join(root, 'vendor', 'win32-x64', 'freebuff-auth.exe')
+  );
+  assert.equal(
+    platform.resolveBinary({ platform: 'linux', arch: 'arm64', root }),
+    path.join(root, 'vendor', 'linux-arm64', 'freebuff-auth')
   );
 });
 
-test('manifests pin every platform package to the exact same version', () => {
-  const m = mainManifest('1.2.3');
+test('freebuff-switch launcher runs the same binary as switch', () => {
+  const src = fs.readFileSync(new URL('../main/bin/freebuff-switch.js', import.meta.url), 'utf8');
+  assert.match(src, /run\(\['--as-freebuff-switch'\]\)/);
+});
+
+test('manifest: one package, both commands, no install scripts or dependencies', () => {
+  const m = manifest('1.2.3');
   assert.equal(m.name, 'freebuff-auth');
+  assert.equal(m.version, '1.2.3');
   assert.deepEqual(Object.keys(m.bin).sort(), ['freebuff-auth', 'freebuff-switch']);
   assert.equal(m.scripts, undefined, 'no install scripts: must work with --ignore-scripts');
-  assert.equal(Object.keys(m.optionalDependencies).length, 6);
-  for (const v of Object.values(m.optionalDependencies)) assert.equal(v, '1.2.3');
+  assert.equal(m.dependencies, undefined);
+  assert.equal(m.optionalDependencies, undefined);
+  assert.ok(m.files.includes('vendor'));
+  assert.deepEqual(m.os.sort(), ['darwin', 'linux', 'win32']);
+  assert.deepEqual(m.cpu.sort(), ['arm64', 'x64']);
+});
 
-  const p = platformManifest('1.2.3', 'darwin-arm64');
-  assert.deepEqual([p.os, p.cpu], [['darwin'], ['arm64']]);
-  assert.equal(p.bin, undefined, 'platform packages must not claim the bin names');
+test('tarGz round-trips names, sizes and modes', () => {
+  const entries = [
+    { name: 'vendor/linux-x64/freebuff-auth', mode: 0o755, data: Buffer.from('elf') },
+    { name: 'package.json', mode: 0o644, data: Buffer.alloc(700, 'x') },
+  ];
+  const got = readTarGz(tarGz(entries));
+  assert.deepEqual(got, [
+    { name: 'package/package.json', mode: 0o644, size: 700 },
+    { name: 'package/vendor/linux-x64/freebuff-auth', mode: 0o755, size: 3 },
+  ]);
 });
 
 function fakeDist(dir) {
@@ -62,29 +72,31 @@ function fakeDist(dir) {
     const d = path.join(dir, `${p.goos}_${p.goarch}`);
     fs.mkdirSync(d, { recursive: true });
     const ext = p.os === 'win32' ? '.exe' : '';
-    for (const b of ['freebuff-auth', 'freebuff-switch']) fs.writeFileSync(path.join(d, b + ext), 'bin');
+    for (const b of ['freebuff-auth', 'freebuff-switch']) fs.writeFileSync(path.join(d, b + ext), `bin-${p.goos}`);
   }
 }
 
-test('build writes 6 platform packages plus the main package', () => {
+test('build writes one tarball with every platform binary, executable', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-npm-'));
   const dist = path.join(tmp, 'dist');
   const out = path.join(tmp, 'out');
   fakeDist(dist);
 
-  const dirs = build({ version: 'v0.1.0', dist, out });
-  assert.equal(dirs.length, 7);
-  for (const key of Object.keys(PLATFORMS)) {
-    const dir = path.join(out, platformPackageName(key));
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '0.1.0');
-    const ext = PLATFORMS[key].os === 'win32' ? '.exe' : '';
-    assert.ok(fs.existsSync(path.join(dir, 'bin', `freebuff-auth${ext}`)));
-    assert.ok(fs.existsSync(path.join(dir, 'LICENSE')));
+  const { dir, tgz } = build({ version: 'v0.1.0', dist, out });
+  assert.equal(path.basename(tgz), tarballName('0.1.0'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '0.1.0');
+
+  const files = new Map(readTarGz(fs.readFileSync(tgz)).map((e) => [e.name, e.mode]));
+  for (const [key, p] of Object.entries(PLATFORMS)) {
+    const bin = `package/vendor/${key}/freebuff-auth${p.os === 'win32' ? '.exe' : ''}`;
+    assert.equal(files.get(bin), 0o755, bin);
   }
-  const main = path.join(out, 'freebuff-auth');
-  for (const f of ['bin/freebuff-auth.js', 'bin/freebuff-switch.js', 'lib/platform.js', 'lib/run.js', 'README.md', 'LICENSE']) {
-    assert.ok(fs.existsSync(path.join(main, f)), f);
+  assert.ok(![...files.keys()].some((f) => f.includes('freebuff-switch') && f.includes('vendor')),
+    'freebuff-switch is a launcher, not a second binary');
+  for (const f of ['bin/freebuff-auth.js', 'bin/freebuff-switch.js']) assert.equal(files.get(`package/${f}`), 0o755, f);
+  for (const f of ['package.json', 'README.md', 'LICENSE', 'lib/platform.js', 'lib/run.js']) {
+    assert.equal(files.get(`package/${f}`), 0o644, f);
   }
 
   // Rebuilding into its own output dir is allowed.

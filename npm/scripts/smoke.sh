@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the packed npm packages for THIS machine into a throwaway global
+# Install the packed npm package into a throwaway global
 # prefix and run the installed shims. Must run inside scripts/sandbox.sh.
 #
 #   scripts/sandbox.sh npm/scripts/smoke.sh 0.1.0
@@ -13,20 +13,13 @@ if [ -z "${FREEBUFF_AUTH_SANDBOX:-}" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/npm/out"
-KEY="$(node -p 'process.platform + "-" + process.arch')"
-PLAT="freebuff-auth-$KEY"
-TGZ="$FREEBUFF_AUTH_SANDBOX/tgz"
+TGZ="$ROOT/npm/out/freebuff-auth-$VERSION.tgz"
 PREFIX="$FREEBUFF_AUTH_SANDBOX/npm-global"
-mkdir -p "$TGZ"
+[ -f "$TGZ" ] || { echo "npm smoke: $TGZ not found; run build-npm.mjs first" >&2; exit 1; }
 
-for pkg in "$PLAT" freebuff-auth; do
-	(cd "$OUT/$pkg" && npm pack --silent --pack-destination "$TGZ" >/dev/null)
-done
-
-npm install -g --prefix "$PREFIX" --no-audit --no-fund --loglevel=error "$TGZ/$PLAT-$VERSION.tgz" >/dev/null
-# --ignore-scripts proves the package needs no install hook.
-npm install -g --prefix "$PREFIX" --no-audit --no-fund --ignore-scripts --loglevel=error "$TGZ/freebuff-auth-$VERSION.tgz" >/dev/null
+# The exact tarball that gets published. --ignore-scripts proves it needs no
+# install hook.
+npm install -g --prefix "$PREFIX" --no-audit --no-fund --ignore-scripts --loglevel=error "$TGZ" >/dev/null
 
 if [ -x "$PREFIX/bin/freebuff-auth" ]; then BIN="$PREFIX/bin"; else BIN="$PREFIX"; fi
 fa="$BIN/freebuff-auth"

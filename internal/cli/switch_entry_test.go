@@ -52,3 +52,25 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// The npm package ships one binary; its freebuff-switch launcher calls
+// `freebuff-auth --as-freebuff-switch ...`.
+func TestEntryArgs(t *testing.T) {
+	cases := []struct {
+		in, want []string
+	}{
+		{nil, nil},
+		{[]string{"list"}, []string{"list"}},
+		{[]string{AsSwitchFlag}, []string{"switch"}},
+		{[]string{AsSwitchFlag, "--run"}, []string{"switch", "--run"}},
+		{[]string{AsSwitchFlag, "--version"}, []string{"--version"}},
+		{[]string{AsSwitchFlag, "--help"}, []string{"switch-help"}},
+		// Only the first argument counts.
+		{[]string{"list", AsSwitchFlag}, []string{"list", AsSwitchFlag}},
+	}
+	for _, c := range cases {
+		if got := EntryArgs(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("EntryArgs(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

@@ -1,4 +1,4 @@
 #!/usr/bin/env node
 'use strict';
 
-require('../lib/run').run('freebuff-auth');
+require('../lib/run').run();

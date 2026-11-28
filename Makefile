@@ -26,9 +26,9 @@ help:
 	@echo "Release (nothing is published; see docs/RELEASING.md):"
 	@echo "  dist VERSION=v0.1.0           Cross-build 6 targets + archives + checksums into dist/"
 	@echo "  npm-test                      Unit tests for the npm launcher and package builder"
-	@echo "  npm-build VERSION=v0.1.0      Assemble npm packages into npm/out/"
-	@echo "  npm-smoke VERSION=v0.1.0      Install the packed packages in the sandbox and run them"
-	@echo "  npm-publish-dry-run VERSION=v0.1.0   npm publish --dry-run for all 7 packages"
+	@echo "  npm-build VERSION=v0.1.0      Assemble the npm package + tarball into npm/out/"
+	@echo "  npm-smoke VERSION=v0.1.0      Install the tarball in the sandbox and run it"
+	@echo "  npm-publish-dry-run VERSION=v0.1.0   npm publish --dry-run of the tarball"
 	@echo "  release-check VERSION=v0.1.0  verify-full + all of the above"
 	@echo "  release VERSION=v0.1.1        release-check, then create + push the tag (CI publishes to npm)"
 
