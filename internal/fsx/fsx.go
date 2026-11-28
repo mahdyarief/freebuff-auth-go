@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-
-	"golang.org/x/sys/windows"
 )
 
 // PrivateDir creates a directory with 0700 permissions (owner only).
@@ -101,24 +99,16 @@ func IsLink(path string) bool {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		// Reparse points (junctions, symlinks) have reparse tag set
-		return info.Mode()&os.ModeSymlink != 0 || isReparsePoint(path)
+		// Reparse points (junctions, symlinks) have the reparse tag set.
+		return info.Mode()&os.ModeSymlink != 0 || isJunction(path)
 	}
 	return info.Mode()&os.ModeSymlink != 0
 }
 
-// isReparsePoint checks if a Windows path is a reparse point (junction or symlink).
-func isReparsePoint(path string) bool {
-	// Convert to *uint16 for windows API
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return false
-	}
-	attrs, err := windows.GetFileAttributes(p)
-	if err != nil {
-		return false
-	}
-	return attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+// Link makes newname point at oldname, using a directory symlink on Unix and a
+// junction (no admin rights needed) on Windows.
+func Link(oldname, newname string) error {
+	return linkOS(oldname, newname)
 }
 
 // Unlink removes a symlink or junction without following it.

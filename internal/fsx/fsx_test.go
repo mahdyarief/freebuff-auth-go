@@ -70,3 +70,31 @@ func TestIsLink(t *testing.T) {
 		t.Fatal("expected IsLink to return false for regular file")
 	}
 }
+
+func TestLink_IsLinkAndUnlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+
+	if err := Link(target, link); err != nil {
+		t.Fatalf("Link: %v", err)
+	}
+	if !IsLink(link) {
+		t.Fatal("expected the link to be detected")
+	}
+	if err := os.WriteFile(filepath.Join(link, "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("writing through the link: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "file.txt")); err != nil {
+		t.Fatalf("expected the file to appear in the target: %v", err)
+	}
+	if err := Unlink(link); err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("unlink must not remove the target: %v", err)
+	}
+}

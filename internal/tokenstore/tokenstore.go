@@ -94,8 +94,6 @@ func ResolveStore() (Store, error) {
 	return resolveStoreOS()
 }
 
-
-
 // envOverride allows tests to override the OS detection.
 var envOverride = map[string]string{}
 
@@ -104,20 +102,11 @@ func SetOSOverride(os string) {
 	envOverride["GOOS_OVERRIDE"] = os
 }
 
-func newWincredStore() (Store, error) {
-	// Windows: use wincred
-	return newWincred()
-}
-
-func newKeychainStore() (Store, error) {
-	// macOS: use keychain
-	return &keychainStore{}, nil
-}
-
-func newSecretServiceStore() (Store, error) {
-	// Linux: use Secret Service via D-Bus
-	return &secretServiceStore{}, nil
-}
+// The OS-specific constructors live in build-tagged files so every supported
+// platform compiles.
+func newWincredStore() (Store, error)       { return newWincredOS() }
+func newKeychainStore() (Store, error)      { return newKeychainOS() }
+func newSecretServiceStore() (Store, error) { return newSecretServiceOS() }
 
 // EnsureStore is a convenience that resolves and returns a store, or creates
 // a file-based store as fallback.

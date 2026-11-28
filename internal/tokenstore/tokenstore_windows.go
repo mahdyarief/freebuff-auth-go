@@ -99,3 +99,13 @@ func (s *secretServiceStore) Delete(credPath string) error {
 func resolveStoreOS() (Store, error) {
 	return newWincredStore()
 }
+
+func newWincredOS() (Store, error) { return newWincred() }
+
+func newKeychainOS() (Store, error) {
+	return nil, fmt.Errorf("keychain is only available on macOS")
+}
+
+func newSecretServiceOS() (Store, error) {
+	return nil, fmt.Errorf("Secret Service is only available on Linux")
+}

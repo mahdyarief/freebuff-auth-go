@@ -127,8 +127,8 @@ func resolveStoreOS() (Store, error) {
 }
 
 const (
-	linuxService   = "freebuff-cli"
-	linuxSchema   = "com.oven-sh.bun.Secret"
+	linuxService = "freebuff-cli"
+	linuxSchema  = "com.oven-sh.bun.Secret"
 )
 
 func (s *secretServiceStore) credAccount(credPath string) string {
@@ -185,3 +185,11 @@ func (s *secretServiceStore) Delete(credPath string) error {
 	}
 	return nil
 }
+
+func newWincredOS() (Store, error) {
+	return nil, fmt.Errorf("Windows Credential Manager is only available on Windows")
+}
+
+func newKeychainOS() (Store, error) { return &keychainStore{}, nil }
+
+func newSecretServiceOS() (Store, error) { return &secretServiceStore{}, nil }
