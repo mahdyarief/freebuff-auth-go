@@ -73,14 +73,16 @@ func Commands() []CommandHelp {
 			Examples: []string{"freebuff-auth switch", "freebuff-auth switch work --run"}},
 		{Name: "rotate", Group: groupRun, Args: "[--run]", Summary: "Activate the next account in the list",
 			Examples: []string{"freebuff-auth rotate --run"}},
-		{Name: "run", Group: groupRun, Args: "[-a <query>] [--force] [--no-credits] [-- <freebuff-args>]",
+		{Name: "run", Group: groupRun, Args: "[-a <query>] [--fork|--force] [--no-credits] [-- <freebuff-args>]",
 			Summary: "Run Freebuff as the active account, or any account with -a",
 			Options: [][2]string{
 				{"-a, --account <query>", "Run this account without touching global state (parallel-safe)"},
-				{"--force", "Resume a chat another session is using"},
+				{"--fork", "If the chat is open in another session, continue in a copy of it"},
+				{"--force", "Resume a chat another session is using (they overwrite each other)"},
 				{"--no-credits", "Skip the balance check in the banner"},
 			},
-			Examples: []string{"freebuff-auth run", "freebuff-auth run -a work", "freebuff-auth run -a personal -- --continue"}},
+			Notes:    []string{"While Freebuff runs, freebuff-auth watches its chats: if another session overwrites one, the overwritten version is saved as a new chat (see history conflicts)."},
+			Examples: []string{"freebuff-auth run", "freebuff-auth run -a work", "freebuff-auth run -a personal -- --continue", "freebuff-auth run -a work --fork -- --continue <chat-id>"}},
 		{Name: "sessions", Group: groupRun, Summary: "Freebuff processes started by freebuff-auth",
 			Examples: []string{"freebuff-auth sessions"}},
 
@@ -95,7 +97,7 @@ func Commands() []CommandHelp {
 			Notes:    []string{"Reads GET /api/v1/freebuff/session with each account's own token, read-only. When that endpoint is missing, POST /api/v1/usage carries the token in the body only."},
 			Examples: []string{"freebuff-auth credits", "freebuff-auth credits --all"}},
 
-		{Name: "history", Group: groupHistory, Args: "<status|enable|disable|sync|doctor|export>",
+		{Name: "history", Group: groupHistory, Args: "<status|enable|disable|sync|doctor|export|conflicts>",
 			Summary: "Share chat history (/history, --continue) across accounts",
 			Options: [][2]string{
 				{"status", "Mode, shared chats, linked profiles"},
@@ -104,6 +106,7 @@ func Commands() []CommandHelp {
 				{"sync", "Merge chats now (sync mode)"},
 				{"doctor [--fix]", "Find and repair broken links or half-done migrations"},
 				{"export [--project P] <dir>", "Copy chats without log.jsonl"},
+				{"conflicts [--clear <fork-id>]", "Chats saved because another session overwrote them"},
 			},
 			Notes:    []string{"Only projects/ and message-history.json are shared; credentials and device keys never are."},
 			Examples: []string{"freebuff-auth history enable --yes", "freebuff-auth history status"}},

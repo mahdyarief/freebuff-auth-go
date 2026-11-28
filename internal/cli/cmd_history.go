@@ -26,7 +26,7 @@ func historyProfiles(state *registry.State) []history.Profile {
 
 func (a *App) cmdHistory(mgr *registry.Manager) error {
 	if len(a.args) < 2 {
-		return fmt.Errorf("usage: freebuff-auth history <status|enable|disable|sync|doctor|export>")
+		return fmt.Errorf("usage: freebuff-auth history <status|enable|disable|sync|doctor|export|conflicts>")
 	}
 	sub := a.args[1]
 	args := a.args[2:]
@@ -50,6 +50,8 @@ func (a *App) cmdHistory(mgr *registry.Manager) error {
 		return a.historyDoctor(mgr, profiles, args)
 	case "export":
 		return a.historyExport(mgr, args)
+	case "conflicts":
+		return a.historyConflicts(mgr, args)
 	default:
 		return fmt.Errorf("unknown history subcommand: %s", sub)
 	}
@@ -62,9 +64,11 @@ func (a *App) historyStatus(mgr *registry.Manager, profiles []history.Profile) e
 		return err
 	}
 
+	forks, _ := layout.ConflictList()
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{
-			"history": st,
+			"history":   st,
+			"conflicts": len(forks),
 		})
 	}
 
@@ -80,6 +84,10 @@ func (a *App) historyStatus(mgr *registry.Manager, profiles []history.Profile) e
 		[2]string{"Profiles", fmt.Sprintf("%d of %d linked", st.LinkedProfiles, len(profiles))},
 		[2]string{"Owners", fmt.Sprintf("%d known", st.Owners)},
 	)
+	if len(forks) > 0 {
+		s.Warn("%s saved because another session overwrote the chat", plural(len(forks), "fork was", "forks were"))
+		s.Hints([2]string{"freebuff-auth history conflicts", "review them"})
+	}
 	if st.PendingMigr {
 		s.Warn("A migration did not finish: %s", layout.Migration())
 		s.Hints([2]string{"freebuff-auth history doctor --fix", "finish or roll it back"})
@@ -240,6 +248,12 @@ func (a *App) historyDoctor(mgr *registry.Manager, profiles []history.Profile, a
 			"fixed":    fix,
 		})
 	}
+	forks, _ := history.Layout{Home: mgr.Root}.ConflictList()
+	defer func() {
+		if len(forks) > 0 {
+			ui.Out.Printf("  %s %s to review %s\n", ui.Out.Yellow(ui.SymWarn), plural(len(forks), "saved fork", "saved forks"), ui.Out.Dim("(freebuff-auth history conflicts)"))
+		}
+	}()
 	if len(problems) == 0 {
 		ui.Out.Success("Shared history looks healthy")
 		return nil

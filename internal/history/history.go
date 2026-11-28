@@ -909,7 +909,8 @@ func Doctor(home string, profiles []Profile, fix bool) ([]Problem, error) {
 	var problems []Problem
 	mode := cfg.Mode()
 	if mode == config.HistoryOff {
-		return problems, nil
+		// The chat guard saves forks in every mode.
+		return l.conflictProblems(fix)
 	}
 
 	// Sync mode keeps real per-profile copies on purpose.
@@ -974,6 +975,12 @@ func Doctor(home string, profiles []Profile, fix bool) ([]Problem, error) {
 
 	legacy, err := l.legacyConflictProblems(fix)
 	problems = append(problems, legacy...)
+	if err != nil {
+		return problems, err
+	}
+
+	missing, err := l.conflictProblems(fix)
+	problems = append(problems, missing...)
 	if err != nil {
 		return problems, err
 	}

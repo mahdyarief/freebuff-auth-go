@@ -2,19 +2,14 @@ package history
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
-
-	"github.com/mahdyarief/freebuff-auth-go/internal/fsx"
 )
 
 // Conflict is one entry of shared/conflicts.json: a fork chat holding a losing
@@ -26,6 +21,15 @@ type Conflict struct {
 	// Hash is the sha256 of the losing chat-messages.json, so the same losing
 	// copy is never forked twice.
 	Hash string `json:"hash"`
+	// Dir is the chats folder holding the fork (empty: the shared store).
+	Dir string `json:"dir,omitempty"`
+	// Branch is the first message of the overwritten branch (guard forks).
+	Branch string `json:"branch_head,omitempty"`
+	// Messages is how many messages the fork holds.
+	Messages int `json:"messages,omitempty"`
+	// Sessions are the freebuff-auth pids that saw the overwrite.
+	Sessions []int  `json:"sessions,omitempty"`
+	Account  string `json:"account,omitempty"`
 }
 
 // Conflicts is the path of the fork index.
@@ -67,46 +71,16 @@ func (l Layout) keepLoser(project, loser, winner string) error {
 	return err
 }
 
-// forkChat copies chat dir src into a new chat in the shared store and records
-// it in conflicts.json. The fork id uses Freebuff's own id format so /history
-// and --continue accept it. Returns the fork id ("" when this exact copy was
-// already forked).
+// forkChat keeps a losing sync copy as a fork chat in the shared store.
+// Returns the fork id ("" when this exact copy was already forked).
 func (l Layout) forkChat(project, from, src string, messages []byte) (string, error) {
-	sum := sha256.Sum256(messages)
-	hash := hex.EncodeToString(sum[:])
-
-	idx, err := l.ReadConflicts()
-	if err != nil {
+	res, err := l.ForkChat(filepath.Join(l.SharedProjects(), project, "chats"), src, ForkOptions{
+		From: from, Messages: messages, DedupeHash: true,
+	})
+	if err != nil || !res.Created {
 		return "", err
 	}
-	for _, c := range idx {
-		if c.From == from && c.Hash == hash {
-			return "", nil
-		}
-	}
-
-	chats := filepath.Join(l.SharedProjects(), project, "chats")
-	id := newChatID(chats, time.Now())
-	tmp := filepath.Join(chats, ".tmp-"+id)
-	_ = os.RemoveAll(tmp)
-	if err := copyTree(src, tmp); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", fmt.Errorf("forking chat %s: %w", from, err)
-	}
-	if err := stripTrace(filepath.Join(tmp, "run-state.json")); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", err
-	}
-	if err := os.Rename(tmp, filepath.Join(chats, id)); err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", err
-	}
-
-	idx[id] = Conflict{From: from, Project: project, CreatedAt: time.Now().UTC().Format(time.RFC3339), Hash: hash}
-	if err := writeJSON(l.Conflicts(), idx); err != nil {
-		return "", err
-	}
-	return id, nil
+	return res.ID, nil
 }
 
 // newChatID returns a chat id in Freebuff's format (ISO time, ':' -> '-')
@@ -119,31 +93,6 @@ func newChatID(chats string, t time.Time) string {
 		}
 		t = t.Add(time.Millisecond)
 	}
-}
-
-// stripTrace removes traceSessionId from a run-state.json so a fork starts a
-// fresh trace. A missing file is fine.
-func stripTrace(path string) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var state map[string]json.RawMessage
-	if err := json.Unmarshal(data, &state); err != nil {
-		return nil // leave an unreadable state alone; Freebuff copes with it
-	}
-	if _, ok := state["traceSessionId"]; !ok {
-		return nil
-	}
-	delete(state, "traceSessionId")
-	out, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return fsx.AtomicWrite(path, out)
 }
 
 // messagesPrefix reports whether the message array short is a prefix of long,

@@ -107,7 +107,7 @@ func TestRun_AccountFlagMissingArgument(t *testing.T) {
 	}
 }
 
-func TestEnsureChatUnused(t *testing.T) {
+func TestChatHolder(t *testing.T) {
 	root, cleanup := setupTestEnvWithAccounts(t, 1)
 	defer cleanup()
 
@@ -118,22 +118,24 @@ func TestEnsureChatUnused(t *testing.T) {
 	}
 	defer func() { _ = store.Stop(other) }()
 
-	// A different pid resuming the same chat must be refused.
-	err := ensureChatUnused(store, "chat-1", other+1, false)
-	if err == nil || !strings.Contains(err.Error(), "already in use") {
-		t.Fatalf("expected in-use error, got %v", err)
+	if holder, err := chatHolder(store, "chat-1", other+1); err != nil || holder != other {
+		t.Fatalf("holder = %d, %v; want %d", holder, err, other)
 	}
+	if holder, _ := chatHolder(store, "chat-1", other); holder != 0 {
+		t.Fatal("a session never blocks itself")
+	}
+	if holder, _ := chatHolder(store, "chat-2", other+1); holder != 0 {
+		t.Fatal("a different chat is free")
+	}
+}
 
-	// --force overrides it.
-	if err := ensureChatUnused(store, "chat-1", other+1, true); err != nil {
-		t.Fatalf("force should bypass the check, got %v", err)
-	}
-
-	// A different chat is fine, and so is no --continue at all.
-	if err := ensureChatUnused(store, "chat-2", other+1, false); err != nil {
-		t.Fatalf("unexpected error for other chat: %v", err)
-	}
-	if err := ensureChatUnused(store, "", other+1, false); err != nil {
-		t.Fatalf("unexpected error for empty chat: %v", err)
+func TestReplaceContinueID(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"--continue", "x", "-p", "hi"}, []string{"--continue", "fork", "-p", "hi"}},
+		{[]string{"--continue=x"}, []string{"--continue=fork"}},
+	} {
+		if got := replaceContinueID(c.in, "fork"); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("replaceContinueID(%v) = %v", c.in, got)
+		}
 	}
 }

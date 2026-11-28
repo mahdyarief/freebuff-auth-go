@@ -294,7 +294,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 |---|---|
 | `switch` (`use`) `[<query>] [--run] [--no-activate] [-- ARGS]` | Make an account active; without a query, open the picker |
 | `rotate [--run]` | Activate the next account in the list |
-| `run [-a <query>] [--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
+| `run [-a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
 | `sessions` | Freebuff processes started by freebuff-auth |
 | `freebuff-switch [<query>] [--run] [--no-activate]` | Shortcut for `freebuff-auth switch` |
 
@@ -308,6 +308,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | `history sync` | Merge every profile's chats into the shared store |
 | `history doctor [--fix]` | Find (and repair) broken links or half-finished migrations |
 | `history export DIR` | Copy the shared chats out, without `log.jsonl` |
+| `history conflicts [--clear ID]` | Chats saved because another session overwrote them |
 
 **Maintenance**
 
@@ -330,7 +331,7 @@ Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
 
 ```json
 {
-  "history": { "mode": "off", "fresh_trace": true },
+  "history": { "mode": "off", "fresh_trace": true, "on_busy_chat": "refuse", "guard": true },
   "credits": { "in_list": true, "ttl_seconds": 60 },
   "update": { "check": true, "auto": false }
 }
@@ -340,6 +341,8 @@ Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
 |---|---|---|
 | `history.mode` | `off` | `off`, `link` (one shared folder, linked into each profile) or `sync` (copies kept in step). Set it with `history enable/disable`. |
 | `history.fresh_trace` | `true` | Strip `traceSessionId` from another account's chat before a run |
+| `history.on_busy_chat` | `refuse` | A chat another session holds: `refuse`, `fork` (continue in a copy) or `force` |
+| `history.guard` | `true` | Watch chats during a run and save overwritten versions as forks |
 | `credits.in_list` | `true` | Show the Bucks column in `list` (set `false` to never fetch from `list`) |
 | `credits.ttl_seconds` | `60` | How long a cached balance counts as fresh |
 | `update.check` | `true` | Ask npm once a day whether a newer freebuff-auth exists |
@@ -432,6 +435,43 @@ and a losing copy that has messages the newer one lacks is kept as a separate
 chat (it shows up in `/history`, listed in `shared/conflicts.json`) instead of
 being thrown away. Link mode falls back to this automatically and says so:
 `Shared history is on (sync mode; links unavailable)`.
+
+### Two sessions, one chat
+
+Freebuff rewrites a chat's whole transcript on every save, so two sessions on
+the same chat overwrite each other's turns. That can happen with shared history
+(two accounts) or with one account in two terminals. freebuff-auth guards
+against it in three ways:
+
+- **At launch.** `run -- --continue <id>`, and a bare `--continue` (resolved to
+  the chat Freebuff would pick), are refused when another session holds that
+  chat:
+
+  ```text
+  ✗ chat 2026-11-28T10-41-07.123Z is already in use by another session (pid 4120);
+    pass --fork to continue in a copy, or --force to share it anyway
+  ```
+
+  `--fork` continues in a copy of the chat; `--force` shares it anyway. Set the
+  default with `history.on_busy_chat` (`refuse`, `fork` or `force`).
+- **While running.** freebuff-auth watches the account's chats. If another
+  session overwrites a chat (for example one you picked in `/history` inside the
+  TUI), the overwritten version is saved as a new chat, never written back over
+  the original.
+- **After Freebuff exits**, you are told:
+
+  ```text
+  ! Chat "Refactor auth" was also written by another session.
+    The version it overwrote is saved as chat 2026-11-29T08-12-44.901Z.
+    › freebuff-auth run -a work -- --continue 2026-11-29T08-12-44.901Z
+  ```
+
+`freebuff-auth history conflicts` lists every saved fork (`--clear <id>` forgets
+one; the chat itself stays in `/history`), `history status` and `history doctor`
+mention them, and `list` shows `running ×2 (same chat)`. A plain `freebuff`
+started without freebuff-auth is not watched, but a freebuff-auth session on the
+same chat still saves what it loses. Turn the watcher off with
+`"history": {"guard": false}`.
 
 ## Freebucks balance
 

@@ -64,3 +64,25 @@ func TestLoad_CorruptFileIsAnError(t *testing.T) {
 		t.Fatal("expected an error for corrupt config.json")
 	}
 }
+
+func TestBusyChatPolicy(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := Load(home)
+	if err != nil || cfg.BusyChat() != BusyRefuse || !cfg.GuardEnabled() {
+		t.Fatalf("defaults: %v %q %v", err, cfg.BusyChat(), cfg.GuardEnabled())
+	}
+	for _, v := range []string{BusyRefuse, BusyFork, BusyForce} {
+		if err := os.WriteFile(Path(home), []byte(`{"history":{"on_busy_chat":"`+v+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err := Load(home); err != nil || cfg.BusyChat() != v {
+			t.Fatalf("%s: %v %+v", v, err, cfg)
+		}
+	}
+	if err := os.WriteFile(Path(home), []byte(`{"history":{"on_busy_chat":"merge"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(home); err == nil {
+		t.Fatal("an unknown on_busy_chat value must be refused")
+	}
+}

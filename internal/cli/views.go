@@ -89,6 +89,10 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		{Header: "NAME", Max: 20},
 		{Header: "EMAIL", Max: 32},
 	}
+	sameChat := map[string]bool{}
+	if len(o.running) > 0 {
+		sameChat = sameChatKeys()
+	}
 	if o.balances != nil {
 		cols = append(cols, ui.Column{Header: "BUCKS", Align: ui.Right}, ui.Column{Header: "HOURS", Align: ui.Right}, ui.Column{Header: "RESETS", Align: ui.Right})
 	}
@@ -122,10 +126,38 @@ func accountTable(s *ui.Stream, state *registry.State, rows []registry.Account, 
 		} else if n > 1 {
 			session = s.Green(fmt.Sprintf("running ×%d", n))
 		}
+		if session != "" && sameChat[acc.Key] {
+			session += " " + s.Yellow("(same chat)")
+		}
 		row = append(row, session, s.Dim(shortDate(acc.CreatedAtUnix)))
 		t.Rows = append(t.Rows, row)
 	}
 	return t
+}
+
+// sameChatKeys marks accounts with a live session on a chat another live
+// session also holds (only possible with --force, or a chat picked in the TUI
+// and recorded later).
+func sameChatKeys() map[string]bool {
+	out := map[string]bool{}
+	records, err := runs.NewStore().List()
+	if err != nil {
+		return out
+	}
+	byChat := map[string][]string{}
+	for _, r := range records {
+		if r.ChatID != "" {
+			byChat[r.ChatID] = append(byChat[r.ChatID], r.AccountKey)
+		}
+	}
+	for _, keys := range byChat {
+		if len(keys) > 1 {
+			for _, k := range keys {
+				out[k] = true
+			}
+		}
+	}
+	return out
 }
 
 // runningCounts maps account key → number of live freebuff-auth sessions.

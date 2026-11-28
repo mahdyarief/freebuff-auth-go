@@ -1,6 +1,6 @@
 # Exec plan: Satu chat dibuka oleh dua sesi (concurrent chat guard)
 
-Status: ☐ belum dimulai · Dibuat: 2026-11-28 · Terkait: [history-e2e-and-gaps](2026-11-28_history-e2e-and-gaps.md) (C2b), ADR 0003, risiko R-d di [plan induk](2026-11-28_go-rewrite-and-shared-history.md)
+Status: ☑ selesai (v0.1.4-dev, 2026-11-29) · Dibuat: 2026-11-28 · Terkait: [history-e2e-and-gaps](2026-11-28_history-e2e-and-gaps.md) (C2b), ADR 0003, risiko R-d di [plan induk](2026-11-28_go-rewrite-and-shared-history.md)
 
 ## Masalah
 
@@ -112,14 +112,14 @@ Status: ☐ belum · ◐ sebagian · ☑ selesai dan terverifikasi. Kerjakan **s
 
 ### Fase G0: Fakta dan fake
 
-- ☐ **G0.1 Pastikan dari source Codebuff** (`gh api repos/CodebuffAI/codebuff/contents/<path>`):
+- ☑ **G0.1 Pastikan dari source Codebuff** (`gh api repos/CodebuffAI/codebuff/contents/<path>`):
   - format `id` semua varian ChatMessage (`cli/src/types/chat.ts`, pembuat pesan AI di `use-send-message.ts`);
   - apakah id stabil antar-checkpoint;
   - apakah pesan lama pernah diubah di tempat (streaming, edit, compaction);
   - apakah `/compact` atau ringkasan menghapus pesan lama.
 
   Bila compaction menghapus prefix, aturan "pesan snapshot hilang = penimpaan" akan salah positif. Rancang pengecualiannya (misalnya penanda compaction di run-state) dan catat di Decision log. **Jangan menebak.**
-- ☐ **G0.2 Fake Freebuff yang realistis:**
+- ☑ **G0.2 Fake Freebuff yang realistis:**
   - `Message` diberi field `id` dan `variant` sesuai G0.1;
   - mode `FAKE_CHECKPOINTS=n` dan `FAKE_CHECKPOINT_MS=ms` menulis ulang chat utuh n kali dari memori, menambah satu pesan setiap kali, meniru `saveChatState`;
   - `FAKE_CHAT_SELECT=<id>` meniru P3 (pindah chat dari dalam TUI tanpa argumen `--continue`).
@@ -128,15 +128,15 @@ Status: ☐ belum · ◐ sebagian · ☑ selesai dan terverifikasi. Kerjakan **s
 
 ### Fase G1: Pencegahan (L1)
 
-- ☐ **G1.1** `config.json history.on_busy_chat` (`refuse|fork|force`, default `refuse`) beserta validasinya, plus flag `run --fork`. `--force` sudah ada. Test config dan parser flag.
-- ☐ **G1.2 Fungsi fork** `history.ForkChat(src, opts) (forkID, error)`:
+- ☑ **G1.1** `config.json history.on_busy_chat` (`refuse|fork|force`, default `refuse`) beserta validasinya, plus flag `run --fork`. `--force` sudah ada. Test config dan parser flag.
+- ☑ **G1.2 Fungsi fork** `history.ForkChat(src, opts) (forkID, error)`:
   - atomik (tmp lalu rename);
   - tanpa `traceSessionId`;
   - tanpa chat-meta;
   - mencatat ke `conflicts.json`.
 
   Unit test: isi byte-identik kecuali trace, crash di tengah tidak meninggalkan fork yang terlihat, dan id lolos aturan `resolveRequestedChatDir` (basename, tanpa `/` atau `\`).
-- ☐ **G1.3** `run` dengan chat sibuk:
+- ☑ **G1.3** `run` dengan chat sibuk:
   - `refuse` → exit 6 dengan hint;
   - `fork` → `ForkChat`, lalu `--continue <forkId>`, dan `runs` mencatat `chat_id = forkId`.
 
@@ -144,19 +144,19 @@ Status: ☐ belum · ◐ sebagian · ☑ selesai dan terverifikasi. Kerjakan **s
 
 ### Fase G2: Deteksi dan penyelamatan (L2, L3)
 
-- ☐ **G2.1 Pembanding cabang** `diverged(snapshot, current []Message) (lost []Message, branchHead string, ok bool)`.
+- ☑ **G2.1 Pembanding cabang** `diverged(snapshot, current []Message) (lost []Message, branchHead string, ok bool)`.
   - Unit test tabel: perpanjangan normal, penimpaan satu pesan, penimpaan beberapa pesan, pesan tanpa id (fallback hash), file kosong, file rusak, dan kasus compaction dari G0.1.
-- ☐ **G2.2 Watcher**: goroutine di `cmd_run` selama proses anak hidup. Isinya poll mtime/size, snapshot, lock per chat, dan batas ukuran. Watcher harus berhenti bersih saat proses anak keluar atau saat menerima sinyal.
+- ☑ **G2.2 Watcher**: goroutine di `cmd_run` selama proses anak hidup. Isinya poll mtime/size, snapshot, lock per chat, dan batas ukuran. Watcher harus berhenti bersih saat proses anak keluar atau saat menerima sinyal.
   - Unit test dengan clock dan interval yang bisa diatur lewat env khusus sandbox `FREEBUFF_AUTH_TEST_GUARD_MS`.
-- ☐ **G2.3 Dedupe fork** berdasarkan `branchHead`. Test: A dan B bergantian menimpa 5 kali; hasilnya paling banyak 1 fork per cabang, dan fork berisi versi terpanjang dari cabang itu.
-- ☐ **G2.4 E2E ping-pong.**
+- ☑ **G2.3 Dedupe fork** berdasarkan `branchHead`. Test: A dan B bergantian menimpa 5 kali; hasilnya paling banyak 1 fork per cabang, dan fork berisi versi terpanjang dari cabang itu.
+- ☑ **G2.4 E2E ping-pong.**
   - Langkah: shared mode; A dan B memakai `--force --continue X` dengan `FAKE_CHECKPOINTS=5 FAKE_CHECKPOINT_MS=300` secara bersamaan.
   - Assert:
     - setelah keduanya selesai, gabungan pesan di X dan fork-nya memuat **semua** pesan dari kedua sesi;
     - `conflicts.json` berisi entri;
     - tidak ada file di folder X yang ditulis wrapper (cek lewat hash saat jeda, atau pastikan hanya fake yang menulis).
-- ☐ **G2.5 E2E P3**: A memegang X; B diluncurkan tanpa argumen lalu `FAKE_CHAT_SELECT=X`. Deteksi dan fork harus berjalan sama seperti G2.4.
-- ☐ **G2.6 Sync mode** memakai `ForkChat` untuk pihak yang kalah. Regresi: test sync yang sudah ada tetap hijau, dan konflik tercatat di `conflicts.json`.
+- ☑ **G2.5 E2E P3**: A memegang X; B diluncurkan tanpa argumen lalu `FAKE_CHAT_SELECT=X`. Deteksi dan fork harus berjalan sama seperti G2.4.
+- ☑ **G2.6 Sync mode** memakai `ForkChat` untuk pihak yang kalah. Regresi: test sync yang sudah ada tetap hijau, dan konflik tercatat di `conflicts.json`.
   - Sudah dikerjakan di v0.1.2: `internal/history/fork.go` (`keepLoser`, `forkChat`, `messagesPrefix`, `conflicts.json` dengan dedupe per hash) dan migrasi `shared/conflicts/` di `doctor --fix`. G1.2 sebaiknya memakai ulang `forkChat`, bukan membuat fungsi baru. Sisa G2.6 di bawah ini hanya relevan bila ada perubahan.
   - Kondisi sebelumnya (commit `e19fa54`): salinan yang kalah disimpan di `shared/conflicts/<chatId>-<ts>/`. Lokasi itu tidak terlihat di `/history` dan tidak tercatat di indeks.
   - Ganti mekanisme ini, jangan dibiarkan berdampingan:
@@ -167,10 +167,10 @@ Status: ☐ belum · ◐ sebagian · ☑ selesai dan terverifikasi. Kerjakan **s
 
 ### Fase G3: UX dan docs
 
-- ☐ **G3.1 Pemberitahuan setelah proses anak keluar** (teks seperti di L4), lewat stderr. Untuk `--json`, field `conflicts` ditambahkan ke output `run`, bila `run` punya mode JSON; bila tidak, cukup ke `history status --json`.
-- ☐ **G3.2 Perintah `history conflicts`** menampilkan tabel (FORK, FROM, TITLE, CREATED, SESSIONS) dan hint `--continue`. `history conflicts --clear <forkId>` hanya menghapus entri indeks, **bukan** chat-nya. `history doctor` melaporkan fork yang belum ditinjau, chat yang dilewati karena terlalu besar, dan lock basi.
-- ☐ **G3.3 Kolom SESSION di `list`**: `running ×2 (same chat)` bila dua sesi live mencatat `chat_id` yang sama, atau watcher melihat penulis ganda.
-- ☐ **G3.4 Docs:**
+- ☑ **G3.1 Pemberitahuan setelah proses anak keluar** (teks seperti di L4), lewat stderr. Untuk `--json`, field `conflicts` ditambahkan ke output `run`, bila `run` punya mode JSON; bila tidak, cukup ke `history status --json`.
+- ☑ **G3.2 Perintah `history conflicts`** menampilkan tabel (FORK, FROM, TITLE, CREATED, SESSIONS) dan hint `--continue`. `history conflicts --clear <forkId>` hanya menghapus entri indeks, **bukan** chat-nya. `history doctor` melaporkan fork yang belum ditinjau, chat yang dilewati karena terlalu besar, dan lock basi.
+- ☑ **G3.3 Kolom SESSION di `list`**: `running ×2 (same chat)` bila dua sesi live mencatat `chat_id` yang sama, atau watcher melihat penulis ganda.
+- ☑ **G3.4 Docs:**
   - **ADR 0006** "Concurrent chat guard": isi masalah, lapisan L1–L4, dan tabel keputusan di atas;
   - **README**: subbagian "Two sessions, one chat" di bawah Shared history, berisi perilaku default, `--fork`, `history conflicts`, dan batasan bahwa `freebuff` langsung tanpa wrapper tidak terlindungi saat sesi berjalan, tapi tetap diperiksa pada `run` berikutnya;
   - **exec plan induk**: risiko R-d diperbarui dengan mitigasi ini.
@@ -203,3 +203,10 @@ Kriteria selesai:
 |---|---|---|
 | 2026-11-28 | Lindungi lewat cegah (launch) + deteksi isi file + fork | P3/P4 tidak bisa dicegah dari wrapper; isi file adalah satu-satunya sinyal portabel |
 | 2026-11-28 | Default `on_busy_chat = refuse` | Tanpa perilaku kejutan; `fork` opt-in |
+| 2026-11-29 | G0.1: pembanding memakai urutan **id** pesan, bukan isi | Isi pesan berubah di tempat (streaming, `isComplete`, collapse). Id stabil: `user-<ms>`, `sys-<ms>`, `ai-<ms>-<rand>` dll. |
+| 2026-11-29 | G0.1: kehilangan yang **hanya** berisi pesan user tidak dihitung sebagai penimpaan | Freebuff sendiri menghapus pesan "steering" user saat interrupt lalu me-requeue-nya. Penimpaan cabang selalu ikut menghilangkan balasan AI; pesan user yang hilang ditulis ulang oleh sesinya sendiri. `/compact` tidak menghapus transkrip, `/new` pindah folder chat. |
+| 2026-11-29 | Snapshot disimpan di memori watcher, bukan `shared/.guard/` + lock per chat | Tiap watcher hanya butuh versi yang ia lihat; dedupe antar-watcher sudah dijamin oleh lock indeks `conflicts.json` (`.conflicts.lock`) dan `branch_head`. Tidak ada salinan transkrip tertinggal di disk, jadi tidak perlu pembersihan 7 hari. |
+| 2026-11-29 | Bare `--continue` di-resolve di **semua** mode (bukan hanya shared) dari folder profil | Satu akun di dua terminal juga bisa saling timpa; folder profil di mode link menunjuk ke store bersama, di mode sync sudah berisi hasil sync-in. |
+| 2026-11-29 | Fork saat launch (`--fork`) tidak pernah di-dedupe | Dua `--fork` dengan isi sama harus mendapat chat berbeda, kalau tidak keduanya kembali memegang chat yang sama. |
+| 2026-11-29 | Watcher bisa dimatikan dengan `history.guard: false` | Jalan keluar bila polling tidak diinginkan. |
+

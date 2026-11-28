@@ -362,7 +362,7 @@ Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (bebera
 - **R-a Korelasi akun di sisi vendor** lewat `traceSessionId`; juga bisa bersinggungan dengan ToS multi-akun. Mitigasi: opt-in, peringatan saat enable, fresh-trace default aktif. Sesi paralel dari satu IP/device tetap terlihat oleh vendor; itu di luar kendali tool.
 - **R-b Server menolak resume lintas akun.** Risikonya rendah (tanpa runId lama). Fallback: mode "read-only share" (riwayat terlihat; resume dari akun lain membuat chat baru dengan konteks `chat-messages.json`).
 - **R-c Chat BYOK** tidak bisa lintas akun. `doctor` memberi peringatan.
-- **R-d Satu chat di-resume di dua sesi paralel** akan saling menimpa `run-state.json` (perilaku Freebuff sendiri). Mitigasi: peringatan + `--force` (D1).
+- **R-d Satu chat di-resume di dua sesi paralel** akan saling menimpa `run-state.json` (perilaku Freebuff sendiri). Mitigasi: concurrent chat guard ([ADR 0006](../../adr/0006-concurrent-chat-guard.md)): tolak saat launch (default) atau `--fork`; watcher selama sesi menyimpan cabang yang tertimpa sebagai fork; `history conflicts`.
 - **R-e Layout Freebuff berubah.** Bergantung hanya pada `projects/` sebagai dir opaque dan nama folder chat; `doctor` mendeteksi.
 - **R-f Junction + OneDrive/antivirus.** Store tetap di `%USERPROFILE%\.config`.
 - **R-h Endpoint saldo internal/tak terdokumentasi** dan bisa berubah. Mitigasi: parser toleran, `n/a` alih-alih crash, fallback `--source usage`, `doctor` melaporkan bentuk respons tak dikenal.
@@ -376,14 +376,14 @@ Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (bebera
 - [x] Fase R selesai; `make verify` gagal bila ada paket tanpa test atau path home asli.
 - [x] `accounts.json` kompatibel dua arah dengan Rust v0.2.0 (`TestJ1_RustGoldenRegistry`, `TestJ10_DisableRollsBack`).
 - [ ] Semua perintah Rust ada dengan output setara (golden).
-- [ ] Windows, Linux, macOS (CI); `freebuff.exe` terdeteksi; keychain sesuai T0.
+- [x] Windows, Linux, macOS (CI); `freebuff.exe` terdeteksi (CI `test (ubuntu|windows|macos)` hijau di run rilis v0.1.3 #46196304673; `freebuff-auth setup` menemukan `freebuff.exe` 0.2.38 di Windows user, 2026-11-29). Keychain sesuai T0 masih bagian dari uji manual M1–M6.
 - [x] `run -a` paralel tanpa mengubah state global (`TestJ4_J5_ParallelRunsAndSwitch`, `TestJ8_ParallelRunsInSharedMode`; M1 belum).
 - [x] `rename` bekerja di CLI dan picker, dengan collision ditolak (`TestJ3_RenameAndCollision`; M5 belum).
 - [x] Shared history: enable tanpa kehilangan chat (`TestJ6_EnableSharedHistory`, `TestJ13_CrashDuringMigration`); terlihat dan bisa di-resume lintas akun (`TestJ7_ResumeAcrossAccounts`, `TestJ8_ParallelRunsInSharedMode`, `TestJ9_NewAccountInheritsHistory`; M2/M3 belum); disable mengembalikan data (`TestJ10_DisableRollsBack`); mode sync setara (`TestJ11_SyncMode`, `TestJ11_FallbackWhenLinksUnavailable`).
 - [x] Paket history tidak menyentuh kredensial (`TestJ12_SecurityBoundaries` + lint harness).
 - [x] `list` menampilkan kolom Bucks per akun, toleran terhadap gagal/timeout/401, dengan `--no-credits` tanpa network; `credits` menampilkan detail (`TestJ14_J16_BucksColumnAndTokenSafety`, `TestJ15_CacheAndOffline`; M6 belum).
 - [x] Request saldo hanya GET tanpa header sesi, dan token tidak pernah bocor (`TestJ16` di `TestJ14_J16_BucksColumnAndTokenSafety`, `TestFetch_FallsBackToUsageWhenSessionMissing`).
-- [ ] `make verify-full` hijau di CI 3 OS, dengan output asli dilampirkan.
+- [x] `make verify-full` hijau di CI 3 OS: CI menjalankan isi verify-full (vet, `sandbox.sh go test ./...`, harness, npm test) di tiga OS; `make release-check` (verify-full + dist + npm) hijau lokal untuk v0.1.3. Log: GitHub Actions run #46196304673.
 
 ## Rollback
 

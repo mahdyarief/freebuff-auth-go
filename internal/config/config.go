@@ -21,7 +21,20 @@ const (
 type History struct {
 	Mode       string `json:"mode,omitempty"`
 	FreshTrace *bool  `json:"fresh_trace,omitempty"`
+	// OnBusyChat is what `run` does with a chat another session holds:
+	// refuse (default), fork or force.
+	OnBusyChat string `json:"on_busy_chat,omitempty"`
+	// Guard watches chats during a run and forks overwritten branches
+	// (default on).
+	Guard *bool `json:"guard,omitempty"`
 }
+
+// Busy-chat policies.
+const (
+	BusyRefuse = "refuse"
+	BusyFork   = "fork"
+	BusyForce  = "force"
+)
 
 // Credits holds the Freebucks display settings (design D5).
 type Credits struct {
@@ -67,6 +80,11 @@ func Load(home string) (*Config, error) {
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, errors.New("invalid config.json; fix or remove it: " + err.Error())
+	}
+	switch cfg.History.OnBusyChat {
+	case "", BusyRefuse, BusyFork, BusyForce:
+	default:
+		return nil, errors.New(`invalid config.json: history.on_busy_chat must be "refuse", "fork" or "force", not "` + cfg.History.OnBusyChat + `"`)
 	}
 	return &cfg, nil
 }
@@ -141,3 +159,19 @@ func (c *Config) UpdateCheckEnabled() bool {
 
 // UpdateAuto reports whether a newer release is installed automatically.
 func (c *Config) UpdateAuto() bool { return c != nil && c.Update.Auto }
+
+// BusyChat returns the busy-chat policy (default refuse).
+func (c *Config) BusyChat() string {
+	if c == nil || c.History.OnBusyChat == "" {
+		return BusyRefuse
+	}
+	return c.History.OnBusyChat
+}
+
+// GuardEnabled reports whether runs watch their chats for overwrites.
+func (c *Config) GuardEnabled() bool {
+	if c == nil || c.History.Guard == nil {
+		return true
+	}
+	return *c.History.Guard
+}

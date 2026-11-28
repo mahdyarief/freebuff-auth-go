@@ -368,3 +368,89 @@ func chatDir(cfg Config, id string) string {
 
 // keep json imported for readers of this file that decode fixtures.
 var _ = json.Marshal
+
+func readMessages(t *testing.T, dir string) []Message {
+	t.Helper()
+	var msgs []Message
+	if err := readJSON(filepath.Join(dir, "chat-messages.json"), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
+
+func onlyChat(t *testing.T, cfg Config) string {
+	t.Helper()
+	dirs, _ := filepath.Glob(filepath.Join(cfg.ConfigDir, "projects", "*", "chats", "*"))
+	if len(dirs) != 1 {
+		t.Fatalf("want one chat, got %v", dirs)
+	}
+	return dirs[0]
+}
+
+// Messages carry Freebuff-style ids and variants, and checkpoints add one AI
+// message per rewrite.
+func TestCheckpointsAddAIMessagesWithIDs(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Checkpoints = 3
+	if code, _, stderr := run(cfg, "hi"); code != 0 {
+		t.Fatalf("exit=%d %s", code, stderr)
+	}
+	msgs := readMessages(t, onlyChat(t, cfg))
+	if len(msgs) != 4 || msgs[0].Variant != "user" || msgs[3].Variant != "ai" {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	seen := map[string]bool{}
+	for _, m := range msgs {
+		if !strings.HasPrefix(m.ID, m.Variant+"-") || seen[m.ID] {
+			t.Fatalf("bad or duplicate id %q", m.ID)
+		}
+		seen[m.ID] = true
+	}
+}
+
+// Two fakes on the same chat overwrite each other: the last writer's memory
+// is what ends up on disk, like Freebuff's saveChatState.
+func TestCheckpointsOverwriteAnotherWriter(t *testing.T) {
+	cfg := testConfig(t)
+	if code, _, _ := run(cfg, "start"); code != 0 {
+		t.Fatal("seed failed")
+	}
+	dir := onlyChat(t, cfg)
+	id := filepath.Base(dir)
+
+	slow := cfg
+	slow.Checkpoints, slow.CheckpointEvery = 2, 150*time.Millisecond
+	done := make(chan int)
+	go func() { code, _, _ := run(slow, "--continue", id); done <- code }()
+	time.Sleep(50 * time.Millisecond)
+	fast := cfg
+	fast.Checkpoints = 1
+	if code, _, _ := run(fast, "--continue", id); code != 0 {
+		t.Fatal("fast writer failed")
+	}
+	fastMsgs := readMessages(t, dir)
+	<-done
+	final := readMessages(t, dir)
+	// The fast writer's own AI reply is gone once the slow one checkpoints.
+	fastReply := fastMsgs[len(fastMsgs)-1]
+	for _, f := range final {
+		if f.ID == fastReply.ID {
+			t.Fatalf("the slow writer should have overwritten %s", fastReply.ID)
+		}
+	}
+}
+
+func TestChatSelectSwitchesToAChatWithoutContinue(t *testing.T) {
+	cfg := testConfig(t)
+	run(cfg, "seed")
+	dir := onlyChat(t, cfg)
+	sel := cfg
+	sel.ChatSelect = filepath.Base(dir)
+	if code, _, stderr := run(sel); code != 0 {
+		t.Fatalf("exit=%d %s", code, stderr)
+	}
+	if got := len(readMessages(t, dir)); got != 2 {
+		t.Fatalf("selected chat should have grown to 2 messages, got %d", got)
+	}
+	onlyChat(t, cfg) // no new chat was created
+}

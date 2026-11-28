@@ -7,6 +7,15 @@
 //	(no args)          create a new chat under projects/<project>/chats/<chatId>/
 //	--continue [id]    resume a chat (by id, or newest mtime); exit 3 if none
 //	always             write $FAKE_REPORT_DIR/<pid>.json and honour FAKE_EXIT
+//
+// Concurrency knobs (mirroring Freebuff's saveChatState, which rewrites the
+// whole transcript from memory on every checkpoint):
+//
+//	FAKE_CHECKPOINTS=n      after loading the chat, write it n more times,
+//	                        adding one AI message each time
+//	FAKE_CHECKPOINT_MS=ms   pause before each checkpoint
+//	FAKE_CHAT_SELECT=<id>   launched without --continue, switch to chat <id>
+//	                        as if picked in /history inside the TUI
 package fakefreebuff
 
 import (
@@ -50,6 +59,11 @@ type Config struct {
 	Sleep time.Duration
 	// ExitCode overrides the process exit code when non-zero (FAKE_EXIT).
 	ExitCode int
+	// Checkpoints is FAKE_CHECKPOINTS and CheckpointEvery FAKE_CHECKPOINT_MS.
+	Checkpoints     int
+	CheckpointEvery time.Duration
+	// ChatSelect is FAKE_CHAT_SELECT: the chat picked from inside the TUI.
+	ChatSelect string
 }
 
 // ConfigFromEnv builds a Config from the current process environment.
@@ -66,6 +80,13 @@ func ConfigFromEnv() Config {
 	if code, err := strconv.Atoi(os.Getenv("FAKE_EXIT")); err == nil {
 		cfg.ExitCode = code
 	}
+	if n, err := strconv.Atoi(os.Getenv("FAKE_CHECKPOINTS")); err == nil && n > 0 {
+		cfg.Checkpoints = n
+	}
+	if ms, err := strconv.Atoi(os.Getenv("FAKE_CHECKPOINT_MS")); err == nil && ms > 0 {
+		cfg.CheckpointEvery = time.Duration(ms) * time.Millisecond
+	}
+	cfg.ChatSelect = os.Getenv("FAKE_CHAT_SELECT")
 	return cfg
 }
 
@@ -127,6 +148,13 @@ func dispatch(args []string, cfg Config, stdout, stderr io.Writer) (code int, ch
 			return ExitNoChat, "", nil
 		}
 		fmt.Fprintf(stdout, "traceSessionId=%s\n", traceID)
+		return 0, dir, &traceID
+	case cfg.ChatSelect != "":
+		traceID, dir, err := continueChat(cfg, cfg.ChatSelect, args)
+		if err != nil {
+			fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
+			return ExitNoChat, "", nil
+		}
 		return 0, dir, &traceID
 	default:
 		dir, err := newChat(cfg, args)
@@ -198,7 +226,7 @@ func newChat(cfg Config, args []string) (string, error) {
 	if prompt == "" {
 		prompt = "hello"
 	}
-	messages := []Message{{Role: "user", Content: prompt}}
+	messages := []Message{newMessage("user", prompt)}
 	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
 		return "", err
 	}
@@ -226,13 +254,49 @@ func newChat(cfg Config, args []string) (string, error) {
 	if err := appendHistory(cfg.ConfigDir, chatID); err != nil {
 		return "", err
 	}
+	if err := checkpoints(cfg, dir, runState, messages); err != nil {
+		return "", err
+	}
 	return dir, nil
 }
 
-// Message is one entry of chat-messages.json.
+// Message is one entry of chat-messages.json, with the fields freebuff-auth
+// reads from a real Freebuff ChatMessage.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	ID        string `json:"id,omitempty"`
+	Variant   string `json:"variant,omitempty"`
+	Content   string `json:"content"`
+	Timestamp string `json:"timestamp,omitempty"`
+}
+
+var msgSeq int
+
+// newMessage builds a message with an id in Freebuff's style: user-<ms> and
+// ai-<ms>-<random>. The pid and a counter keep ids from two fakes distinct.
+func newMessage(variant, content string) Message {
+	msgSeq++
+	now := time.Now()
+	id := fmt.Sprintf("%s-%d-%d-%d", variant, now.UnixMilli(), os.Getpid(), msgSeq)
+	return Message{ID: id, Variant: variant, Content: content, Timestamp: now.UTC().Format(time.RFC3339Nano)}
+}
+
+// checkpoints rewrites the chat from memory cfg.Checkpoints times, adding an
+// AI message each time, exactly as Freebuff's saveChatState does: whatever
+// another process wrote in between is overwritten.
+func checkpoints(cfg Config, dir string, runState any, messages []Message) error {
+	for i := 1; i <= cfg.Checkpoints; i++ {
+		if cfg.CheckpointEvery > 0 {
+			time.Sleep(cfg.CheckpointEvery)
+		}
+		messages = append(messages, newMessage("ai", fmt.Sprintf("reply %d from pid %d", i, os.Getpid())))
+		if err := writeJSON(filepath.Join(dir, "run-state.json"), runState, 0o600); err != nil {
+			return err
+		}
+		if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // continueChat resumes an existing chat, appending a message, and returns the
@@ -250,6 +314,8 @@ func continueChat(cfg Config, id string, args []string) (string, string, error) 
 	if err := readJSON(filepath.Join(dir, "run-state.json"), &runState); err != nil {
 		return "", "", err
 	}
+	var rawState map[string]any
+	_ = readJSON(filepath.Join(dir, "run-state.json"), &rawState)
 
 	var messages []Message
 	if err := readJSON(filepath.Join(dir, "chat-messages.json"), &messages); err != nil && !os.IsNotExist(err) {
@@ -259,8 +325,11 @@ func continueChat(cfg Config, id string, args []string) (string, string, error) 
 	if prompt == "" {
 		prompt = "continued"
 	}
-	messages = append(messages, Message{Role: "user", Content: prompt})
+	messages = append(messages, newMessage("user", prompt))
 	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
+		return "", "", err
+	}
+	if err := checkpoints(cfg, dir, rawState, messages); err != nil {
 		return "", "", err
 	}
 	if cfg.Sleep > 0 {
