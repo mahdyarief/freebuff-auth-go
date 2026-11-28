@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -230,6 +231,11 @@ func TestJ3_RenameAndCollision(t *testing.T) {
 	}
 	if !strings.Contains(out, "collides") {
 		t.Fatalf("expected collision message, got %q", out)
+	}
+	// A conflict has its own stable exit code (4).
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+		t.Fatalf("expected exit code 4, got %v", err)
 	}
 }
 

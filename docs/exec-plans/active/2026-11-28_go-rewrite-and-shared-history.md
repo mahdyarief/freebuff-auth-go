@@ -305,7 +305,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 - ☑ **T3 `tokenstore`.** Test backend file. Sisa: test keychain di belakang `FREEBUFF_AUTH_KEYRING_TEST=1`.
 - ☑ **T4 `freebuff`.** Test `ReadProfile` (port 5 test Rust), `ResolveBinary`. Sisa: PATHEXT, `Exec` exit code/env dengan fake.
 - ☑ **T5 `registry`.** Test backup otomatis, `ResolveIndex`, alias collision. Sisa: golden Rust v0.2.0, re-login, penyalinan di luar lock.
-- ☑ **T6 `cli`.** Test perintah paritas. Sisa: golden teks/JSON + exit code per kategori.
+- ☑ **T6 `cli`.** Test perintah paritas + exit code per kategori (`cli.ExitCodeFor`: 0 ok, 1 error, 2 usage, 3 not-found, 4 conflict, 5 network, 6 refused, 70 sandbox) dipakai oleh kedua binary. Sisa: golden teks Rust.
 - ☑ **T6a Fake Freebuff** `internal/testutil/fakefreebuff` (tabel "Fake Freebuff") + `internal/testutil/fakebin` (build sekali, set `FREEBUFF_BIN`). Test: login, 5 file chat, `--continue` id/mtime/exit 3, fresh trace kosong, report `<pid>.json`, `FAKE_EXIT`.
 - ☑ **T6b `run -a` + `internal/runs` + `sessions`** (D1). `rotate` dan `remove` diimplementasikan (tolak tanpa `--yes`, tolak saat sesi berjalan kecuali `--force`, profil tidak dihapus), `run` mencatat `chat_id` dan menolak chat yang dipakai sesi lain (`ensureChatUnused`, `--force`), backup tidak gagal saat `accounts.json` belum ada. Sisa: E2E J4/J5 (T8b).
 - ☑ **T6c `rename`** (D3) + kolom nama di list/current/sessions. `rename Q NAME|--clear` dengan validasi + collision; nama tampil di `list`, `current`, `sessions` (teks dan JSON `account_name`). Plus `--alias` untuk `add`/`login`/`import` dan dedupe pendaftaran user yang sama. Sisa: E2E J3 (T8b).

@@ -7,9 +7,9 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/cli"
 )
 
-// Run runs the freebuff-switch CLI. It mirrors freebuff-auth but delegates
-// interactive selection to the picker when no query is given and supports
-// --no-activate to pick without switching state.
+// Run mirrors freebuff-auth but defaults to the interactive picker when no
+// query is given; `--no-activate` picks an account and runs it without
+// switching the active one.
 func Run(args []string) error {
 	return cli.Run(args)
 }
@@ -17,15 +17,6 @@ func Run(args []string) error {
 func main() {
 	if err := Run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
-		if cli.IsUsageOrNoAccountsError(err) {
-			os.Exit(2)
-		}
-		os.Exit(1)
+		os.Exit(cli.ExitCodeFor(err))
 	}
-}
-
-// IsUsageOrNoAccountsError returns true for usage and "no accounts" errors.
-func IsUsageOrNoAccountsError(err error) bool {
-	msg := err.Error()
-	return cli.IsUsageError(msg) || cli.IsNoAccountsError(msg)
 }
