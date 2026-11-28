@@ -1,6 +1,6 @@
 # Exec plan: E2E shared history, fallback saldo, dan sisa celah v1
 
-Status: ◐ sebagian — semua task kode (Fase A, B, C) selesai dan terverifikasi; D1 (rilis v0.1.2) dan D2 (uji manual M1–M6) menunggu izin user · Dibuat: 2026-11-28 · Induk: [go-rewrite-and-shared-history](2026-11-28_go-rewrite-and-shared-history.md)
+Status: ◐ sebagian — Fase A–C dan D1 (rilis v0.1.2) selesai; D2 (uji manual M1–M6) menunggu user · Dibuat: 2026-11-28 · Induk: [go-rewrite-and-shared-history](2026-11-28_go-rewrite-and-shared-history.md)
 
 ## Tujuan
 
@@ -187,7 +187,7 @@ Setiap test memakai `newEnv(t)` dan profil dari `e.addProfile`. Isi awal dibuat 
 
 ### Fase D: Rilis dan uji nyata (butuh izin user)
 
-- ☐ **D1 Rilis v0.1.2.**
+- ☑ **D1 Rilis v0.1.2.** (tag `v0.1.2` di `da8cd51`; workflow Release sukses di 3 OS; `npm view freebuff-auth version` = `0.1.2`, dist-tag `latest`)
   - Jalankan `make release-check` secara lokal.
   - **Berhenti dan minta izin.** Setelah disetujui: `git push origin main`, lalu `make release VERSION=v0.1.2`.
   - Pantau dengan `gh run watch`. Setelah selesai, pastikan `npm view freebuff-auth version` = `0.1.2`.
