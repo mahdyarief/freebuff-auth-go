@@ -413,8 +413,12 @@ Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (bebera
 
 ## Completion
 
-Diisi saat pindah ke `completed/`.
+Diisi saat pindah ke `completed/`. Status 2026-11-28: **belum selesai** — menunggu T8b (J1, J6–J13), T15, T16, R3.
 
-- Commit/tag:
-- Verification result:
+- Commit/tag: `24902c9`, `9bf1c70` (belum ada tag rilis).
+- Verification result: `make verify` hijau (vet + 16 paket `ok`), `make harness` hijau, `make e2e` hijau (J2–J5, J14, J16), `GOOS=linux|darwin|windows go vet ./...` hijau.
 - Residual risk:
+  - Mode `sync` hanya menggabungkan `message-history.json`; penyalinan chat dua arah saat mode sync belum diuji (link mode yang dipakai default).
+  - Skenario Rust golden (J1) dan e2e history (J6–J13) belum otomatis.
+  - Test berjalan di Windows saja; matriks CI 3 OS belum pernah dieksekusi di GitHub.
+  - T15/T16 menunggu izin user; R3 (pemulihan data) tetap tugas user.
