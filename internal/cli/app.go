@@ -99,6 +99,10 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdSessions(mgr)
 	case "credits":
 		return a.cmdCredits(mgr)
+	case "doctor":
+		return a.cmdDoctor(mgr)
+	case "clean":
+		return a.cmdClean(mgr)
 	case "history":
 		return a.cmdHistory(mgr)
 	case "usage":
