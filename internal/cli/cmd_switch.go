@@ -11,110 +11,113 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 )
 
-func (a *App) cmdSwitch(mgr *registry.Manager) error {
-	query := ""
-	runFlag := false
-
-	for _, arg := range a.args[1:] {
-		switch arg {
-		case "--run":
-			runFlag = true
-		default:
-			if arg != "" {
-				query = arg
-			}
-		}
-	}
-
-	if runFlag && query == "" {
-		fmt.Fprintln(os.Stderr, "usage: freebuff-auth switch [--run] <query>")
-		return fmt.Errorf("switch requires a query when --run is given")
-	}
-
-	if query == "" {
-		return a.cmdSwitchInteractive(mgr, runFlag)
-	}
-
-	return a.cmdSwitchQuery(mgr, query, runFlag)
+// switchOptions is the parsed form of `switch [--run] [--no-activate] [Q] [-- ARGS]`.
+type switchOptions struct {
+	query      string
+	run        bool
+	noActivate bool
+	freebuff   []string
 }
 
-func (a *App) cmdSwitchInteractive(mgr *registry.Manager, runFlag bool) error {
-	state, err := mgr.List()
+func parseSwitchArgs(args []string) (switchOptions, error) {
+	var opts switchOptions
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--run":
+			opts.run = true
+		case arg == "--no-activate":
+			opts.noActivate = true
+		case arg == "--":
+			opts.freebuff = args[i+1:]
+			return opts, nil
+		case strings.HasPrefix(arg, "-"):
+			return opts, fmt.Errorf("unknown flag: %s", arg)
+		case opts.query != "":
+			return opts, fmt.Errorf("usage: freebuff-auth switch [--run] [--no-activate] [<query>] [-- <freebuff-args>]")
+		default:
+			opts.query = arg
+		}
+	}
+	return opts, nil
+}
+
+func (a *App) cmdSwitch(mgr *registry.Manager) error {
+	opts, err := parseSwitchArgs(a.args[1:])
 	if err != nil {
 		return err
 	}
 
+	if opts.run && opts.query == "" && !opts.noActivate {
+		return fmt.Errorf("switch requires a query when --run is given")
+	}
+
+	state, err := mgr.List()
+	if err != nil {
+		return err
+	}
 	if len(state.Accounts) == 0 {
 		return fmt.Errorf("no accounts registered")
 	}
 
-	picker := newPicker(mgr, &state, a.jsonMode)
-	result, err := picker.Run()
-	if err != nil {
-		return err
-	}
-	if result == nil {
-		return nil
-	}
-
-	acc := state.Accounts[result.Index]
-	return mgr.Edit(func(state *registry.State) error {
-		old := state.Active
-		state.Active = acc.Key
-		if old != acc.Key {
-			state.Previous = old
+	var acc registry.Account
+	if opts.query == "" {
+		picker := newPicker(mgr, &state, a.jsonMode)
+		result, err := picker.Run()
+		if err != nil {
+			return err
 		}
-
-		if err := mgr.SyncAccountToLive(acc); err != nil {
-			return fmt.Errorf("syncing to live: %w", err)
+		if result == nil || result.Index < 0 || result.Index >= len(state.Accounts) {
+			return nil
 		}
+		state, err = mgr.List()
+		if err != nil {
+			return err
+		}
+		if result.Index >= len(state.Accounts) {
+			return fmt.Errorf("selected account disappeared")
+		}
+		acc = state.Accounts[result.Index]
+	} else {
+		idx, err := registry.ResolveIndex(&state, opts.query)
+		if err != nil {
+			return err
+		}
+		acc = state.Accounts[idx]
+	}
 
+	if !opts.noActivate {
+		if err := a.activateAndSync(mgr, acc); err != nil {
+			return err
+		}
 		if a.jsonMode {
 			return a.jsonOutput(true, map[string]interface{}{
 				"switched_to": acc,
 			})
 		}
+		fmt.Printf("Switched to %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
+	} else if a.jsonMode {
+		return a.jsonOutput(true, map[string]interface{}{
+			"selected": acc,
+		})
+	}
 
-		fmt.Printf("Switched to %s (%s)\n", acc.Email, acc.UserID)
-		if runFlag {
-			fmt.Println("Not running freebuff (--run flag ignored in current build)")
-		}
-		return nil
-	})
+	if opts.run || opts.noActivate {
+		return runAccount(mgr, &acc, opts.freebuff, false, false)
+	}
+	return nil
 }
 
-func (a *App) cmdSwitchQuery(mgr *registry.Manager, query string, runFlag bool) error {
-	state, err := mgr.List()
-	if err != nil {
-		return err
-	}
-
-	idx, err := registry.ResolveIndex(&state, query)
-	if err != nil {
-		return err
-	}
-
-	acc := state.Accounts[idx]
+// activateAndSync makes acc the active account and mirrors it to the live dir.
+func (a *App) activateAndSync(mgr *registry.Manager, acc registry.Account) error {
 	return mgr.Edit(func(state *registry.State) error {
 		old := state.Active
 		state.Active = acc.Key
 		if old != acc.Key {
 			state.Previous = old
 		}
-
 		if err := mgr.SyncAccountToLive(acc); err != nil {
 			return fmt.Errorf("syncing to live: %w", err)
-		}
-
-		if a.jsonMode {
-			return a.jsonOutput(true, map[string]interface{}{
-				"switched_to": acc,
-			})
-		}
-
-		fmt.Printf("Switched to %s (%s)\n", acc.Email, acc.UserID)
-		if runFlag {
-			fmt.Println("Not running freebuff (--run flag ignored in current build)")
 		}
 		return nil
 	})

@@ -64,8 +64,10 @@ func TestRun_Switch_NoAccounts(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for switch with no accounts")
 	}
-	// Should fail because there are no accounts (invalid number or no matches)
-	if !strings.Contains(err.Error(), "invalid account number") && !strings.Contains(err.Error(), "no account matches") {
+	// Should fail because there are no accounts.
+	if !strings.Contains(err.Error(), "no accounts") &&
+		!strings.Contains(err.Error(), "invalid account number") &&
+		!strings.Contains(err.Error(), "no account matches") {
 		t.Fatalf("expected error about no accounts, got %v", err)
 	}
 }

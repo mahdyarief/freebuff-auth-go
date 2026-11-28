@@ -60,15 +60,19 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 		}
 	}
 
+	return runAccount(mgr, acc, freebuffArgs, force, accountKey == "")
+}
+
+// runAccount validates the profile, records the session and execs Freebuff.
+// syncLive mirrors credentials to the live config dir; `run -a` keeps it false
+// so parallel runs never touch global state.
+func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []string, force, syncLive bool) error {
 	// Verify profile is still valid
 	if err := registry.VerifyProfile(*acc); err != nil {
 		return err
 	}
 
-	// run -a does not sync to live and does not touch global state.
-	// Sync only when using the active account or when the profile is not the
-	// original live config dir (to keep credentials.json current for the live path).
-	if accountKey == "" || mgr.OriginalDir != acc.ConfigDir {
+	if syncLive {
 		if err := mgr.SyncAccountToLive(*acc); err != nil {
 			return fmt.Errorf("syncing to live: %w", err)
 		}

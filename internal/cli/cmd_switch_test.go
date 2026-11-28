@@ -253,3 +253,52 @@ func TestList_ShowsAlias(t *testing.T) {
 		t.Fatalf("expected no error, got %v", run)
 	}
 }
+
+func TestParseSwitchArgs(t *testing.T) {
+	cases := []struct {
+		args  []string
+		want  switchOptions
+		fails bool
+	}{
+		{[]string{"2"}, switchOptions{query: "2"}, false},
+		{[]string{"--run", "2", "--", "--help"}, switchOptions{query: "2", run: true, freebuff: []string{"--help"}}, false},
+		{[]string{"--no-activate"}, switchOptions{noActivate: true}, false},
+		{[]string{"--no-activate", "--", "-x"}, switchOptions{noActivate: true, freebuff: []string{"-x"}}, false},
+		{[]string{"--bogus"}, switchOptions{}, true},
+		{[]string{"1", "2"}, switchOptions{}, true},
+	}
+	for _, tc := range cases {
+		got, err := parseSwitchArgs(tc.args)
+		if tc.fails {
+			if err == nil {
+				t.Fatalf("parseSwitchArgs(%v) expected error", tc.args)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("parseSwitchArgs(%v): %v", tc.args, err)
+		}
+		if got.query != tc.want.query || got.run != tc.want.run || got.noActivate != tc.want.noActivate {
+			t.Fatalf("parseSwitchArgs(%v) = %+v", tc.args, got)
+		}
+	}
+}
+
+func TestSwitch_NoActivateKeepsActive(t *testing.T) {
+	root, cleanup := setupTestEnvWithAccounts(t, 2)
+	defer cleanup()
+
+	modStateForTest(t, root, func(s *registry.State) { s.Active = s.Accounts[0].Key })
+
+	// --no-activate must not change the active account. It then tries to run
+	// Freebuff, which fails in the test env; that failure is not a switch error.
+	err := Run([]string{"switch", "--no-activate", "2"})
+	if err != nil && strings.Contains(err.Error(), "no active account") {
+		t.Fatalf("unexpected switch failure: %v", err)
+	}
+
+	state := readAccState(t, root)
+	if state.Active != "key-a" {
+		t.Fatalf("--no-activate changed active to %q", state.Active)
+	}
+}

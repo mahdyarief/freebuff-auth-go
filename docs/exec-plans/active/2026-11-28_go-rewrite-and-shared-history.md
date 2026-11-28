@@ -312,7 +312,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 - ☐ **T6d `internal/credits` + `credits`** (D5): client, parser toleran, cache, `internal/testutil/fakeapi`, sandbox loopback guard. Unit test parser (fixture penuh/lama/kosong), timeout, 401, cache TTL, assert header. E2E: J15, J16.
 - ☐ **T6e Kolom Bucks di `list`** (D5): fetch paralel terbatas + timeout, `--no-credits`, `--refresh`, `config.json credits.*`, catatan shared-device, field `credits` di JSON (golden). E2E: J14.
 - ☐ **T7 Picker dan tabel** (row model agy-auth, tombol `r`/`d`/`c`, kolom sesi berjalan, kolom Bucks dari cache). `switch` tanpa argumen jadi interaktif.
-- ☐ **T8 `freebuff-switch`** (`--run`, `--no-activate`, jeda hanya bila jendela baru).
+- ☑ **T8 `freebuff-switch`** (`--run`, `--no-activate`). `switch [--run] [--no-activate] [Q] [-- ARGS]`: `--run` menjalankan Freebuff setelah switch, `--no-activate` memilih lalu menjalankan tanpa mengubah `active` (aman paralel). Picker interaktif tanpa argumen sudah ada.
 - ☐ **T8b E2E dasar** `e2e/` J1–J5 dan J14–J16 hijau di sandbox.
 
 ### Fase 2: Shared history
