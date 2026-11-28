@@ -91,6 +91,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdRunWithAccount(mgr)
 	case "sessions":
 		return a.cmdSessions(mgr)
+	case "credits":
+		return a.cmdCredits(mgr)
 	case "usage":
 		return a.cmdUsage(mgr)
 	case "help":
@@ -119,6 +121,7 @@ Commands:
   path, paths        Show account directories
   run                Run freebuff with current account
   sessions           Show running freebuff-auth sessions
+  credits            Show Freebucks balance
   usage              Show usage information
   help               Show this help
 

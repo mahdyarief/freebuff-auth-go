@@ -701,3 +701,10 @@ func ResolveIndex(state *State, query string) (int, error) {
 		return -1, fmt.Errorf("ambiguous account query: %s (use a row number)", Sanitize(query))
 	}
 }
+
+// ReadToken returns the stored auth token for a profile directory. It checks
+// the OS keychain first (as Freebuff does) and falls back to credentials.json.
+// Callers must never print or log the result.
+func ReadToken(configDir string) (string, bool) {
+	return profileToken(filepath.Join(configDir, "credentials.json"))
+}

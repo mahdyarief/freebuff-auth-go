@@ -5,6 +5,7 @@
 package sandbox
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,7 @@ func ResetExitFunc() {
 //   - FREEBUFF_AUTH_HOME harus berada di bawah <sandbox>
 //   - FREEBUFF_CONFIG_DIR harus berada di bawah <sandbox>
 //   - FREEBUFF_BIN harus menunjuk ke binary palsu (di dalam sandbox)
+//
 // Bila ada yang gagal, program akan keluar dengan exit code 70.
 func Guard() {
 	sandboxDir := os.Getenv("FREEBUFF_AUTH_SANDBOX")
@@ -88,4 +90,27 @@ func Guard() {
 	// daripada menyentuh data asli.
 	exit(70)
 	return
+}
+
+// RequireLoopback exits with the sandbox violation code when a sandboxed run
+// would talk to a non-loopback host. Outside a sandbox it does nothing.
+func RequireLoopback(baseURL string) {
+	if os.Getenv("FREEBUFF_AUTH_SANDBOX") == "" {
+		return
+	}
+	if !isLoopbackURL(baseURL) {
+		exit(ExitCodeSandboxViolation)
+	}
+}
+
+func isLoopbackURL(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	return strings.HasPrefix(host, "127.") || host == "::1"
 }
