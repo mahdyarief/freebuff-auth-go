@@ -157,10 +157,25 @@ func newChat(cfg Config, args []string) (string, error) {
 		return "", err
 	}
 	project := filepath.Base(cwd)
-	chatID := chatID(time.Now())
-	dir := filepath.Join(cfg.ConfigDir, "projects", project, "chats", chatID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// Chat ids have millisecond precision; two runs in the same millisecond
+	// (fast CI runners) must still get distinct chats, so step past taken ids.
+	chats := filepath.Join(cfg.ConfigDir, "projects", project, "chats")
+	if err := os.MkdirAll(chats, 0o700); err != nil {
 		return "", err
+	}
+	at := time.Now()
+	var chatID, dir string
+	for {
+		chatID = chatIDAt(at)
+		dir = filepath.Join(chats, chatID)
+		err := os.Mkdir(dir, 0o700)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+		at = at.Add(time.Millisecond)
 	}
 
 	traceID := newUUID()
@@ -339,7 +354,7 @@ func userIDFromCredentials(configDir string) string {
 	return root.Default.UserID
 }
 
-func chatID(t time.Time) string {
+func chatIDAt(t time.Time) string {
 	return strings.ReplaceAll(t.UTC().Format("2006-01-02T15:04:05.000Z"), ":", "-")
 }
 
