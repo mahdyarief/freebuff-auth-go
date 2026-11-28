@@ -9,6 +9,22 @@ import (
 )
 
 func (a *App) cmdList(mgr *registry.Manager) error {
+	activeOnly := false
+	noCredits := false
+	refresh := false
+	for _, arg := range a.args[1:] {
+		switch arg {
+		case "--active":
+			activeOnly = true
+		case "--no-credits":
+			noCredits = true
+		case "--refresh":
+			refresh = true
+		default:
+			return fmt.Errorf("usage: freebuff-auth list [--active] [--no-credits] [--refresh]")
+		}
+	}
+
 	state, err := mgr.List()
 	if err != nil {
 		return err
@@ -29,7 +45,20 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 		activeKey = state.Accounts[0].Key
 	}
 
-	for i, acc := range state.Accounts {
+	rows := state.Accounts
+	if activeOnly {
+		rows = nil
+		for _, acc := range state.Accounts {
+			if acc.Key == activeKey {
+				rows = append(rows, acc)
+			}
+		}
+	}
+
+	// The Bucks column is fetched from the balance endpoint unless disabled.
+	balances, sharedNote := a.listBalances(mgr, rows, noCredits, refresh)
+
+	for i, acc := range rows {
 		isActive := acc.Key == activeKey
 		prefix := "  "
 		if isActive {
@@ -46,6 +75,9 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 		if isActive {
 			line += " [active]"
 		}
+		if b, ok := balances[acc.Key]; ok {
+			line += fmt.Sprintf("  Bucks: %s", b)
+		}
 		fmt.Println(line)
 
 		if acc.Name != "" && acc.Alias == "" {
@@ -58,9 +90,9 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 	}
 
 	if a.jsonMode {
-		accounts := make([]map[string]interface{}, 0, len(state.Accounts))
-		for _, acc := range state.Accounts {
-			accounts = append(accounts, map[string]interface{}{
+		accounts := make([]map[string]interface{}, 0, len(rows))
+		for _, acc := range rows {
+			entry := map[string]interface{}{
 				"key":             acc.Key,
 				"user_id":         acc.UserID,
 				"email":           acc.Email,
@@ -69,12 +101,24 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 				"config_dir":      acc.ConfigDir,
 				"active":          acc.Key == activeKey,
 				"created_at_unix": acc.CreatedAtUnix,
-			})
+			}
+			if creditsJSON, ok := balancesJSON[acc.Key]; ok {
+				entry["credits"] = creditsJSON
+			}
+			accounts = append(accounts, entry)
 		}
-		return a.jsonOutput(true, map[string]interface{}{
+		out := map[string]interface{}{
 			"accounts": accounts,
 			"active":   activeKey,
-		})
+		}
+		if sharedNote != "" {
+			out["credits_note"] = sharedNote
+		}
+		return a.jsonOutput(true, out)
+	}
+
+	if sharedNote != "" {
+		fmt.Printf("\nNote: %s\n", sharedNote)
 	}
 
 	return nil

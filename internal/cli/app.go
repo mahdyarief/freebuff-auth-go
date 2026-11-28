@@ -13,19 +13,25 @@ import (
 func Run(args []string) error {
 	sandbox.Guard()
 
-	app := &App{
-		args: args,
-	}
+	app := &App{}
 
-	if len(args) > 0 && args[0] == "--json" {
-		app.jsonMode = true
-		app.args = args[1:]
+	// Global flags are accepted anywhere before `--`; everything after `--` is
+	// passed through to Freebuff untouched.
+	clean := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; arg {
+		case "--":
+			clean = append(clean, args[i:]...)
+			i = len(args)
+		case "--json":
+			app.jsonMode = true
+		case "--no-color":
+			app.noColor = true
+		default:
+			clean = append(clean, arg)
+		}
 	}
-
-	if len(args) > 0 && args[0] == "--no-color" {
-		app.noColor = true
-		app.args = args[1:]
-	}
+	app.args = clean
 
 	if len(app.args) == 0 {
 		app.usage()
