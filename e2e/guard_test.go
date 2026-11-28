@@ -393,7 +393,7 @@ func TestGuard_ListMarksTwoSessionsOnOneChat(t *testing.T) {
 	out := ""
 	for time.Now().Before(deadline) {
 		out = e.mustRun("list", "--no-credits")
-		if strings.Contains(out, "same chat") {
+		if strings.Contains(out, "running ×2") && strings.Contains(out, "(same chat)") {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
