@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 )
@@ -80,14 +81,18 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 }
 
 func (a *App) cmdAdd(mgr *registry.Manager) error {
-	if len(a.args) < 2 {
-		return fmt.Errorf("usage: freebuff-auth add <profile-dir> [alias]")
+	positionals, alias, err := splitAlias(a.args[1:])
+	if err != nil {
+		return err
+	}
+	if len(positionals) > 1 {
+		return fmt.Errorf("usage: freebuff-auth add [<profile-dir>] [--alias NAME]")
 	}
 
-	profileDir := a.args[1]
-	alias := ""
-	if len(a.args) > 2 {
-		alias = a.args[2]
+	// With no directory argument the default live profile is registered.
+	profileDir := mgr.OriginalDir
+	if len(positionals) == 1 {
+		profileDir = positionals[0]
 	}
 
 	profile, err := registry.ReadProfile(profileDir)
@@ -121,11 +126,24 @@ func (a *App) cmdAdd(mgr *registry.Manager) error {
 
 func (a *App) cmdLogin(mgr *registry.Manager) error {
 	alias := ""
-	for _, arg := range a.args[1:] {
-		if arg != "--run" {
-			alias = arg
-			break
+	for i := 1; i < len(a.args); i++ {
+		arg := a.args[i]
+		if after, ok := strings.CutPrefix(arg, "--alias="); ok {
+			alias = after
+			continue
 		}
+		if arg == "--alias" {
+			if i+1 >= len(a.args) {
+				return fmt.Errorf("--alias requires a value")
+			}
+			i++
+			alias = a.args[i]
+			continue
+		}
+		if arg == "--run" {
+			continue
+		}
+		return fmt.Errorf("usage: freebuff-auth login [--alias NAME]")
 	}
 
 	return mgr.Edit(func(state *registry.State) error {
@@ -154,15 +172,15 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 }
 
 func (a *App) cmdImport(mgr *registry.Manager) error {
-	if len(a.args) < 2 {
-		return fmt.Errorf("usage: freebuff-auth import <profile-dir> [alias]")
+	positionals, alias, err := splitAlias(a.args[1:])
+	if err != nil {
+		return err
+	}
+	if len(positionals) != 1 {
+		return fmt.Errorf("usage: freebuff-auth import <profile-dir> [--alias NAME]")
 	}
 
-	profileDir := a.args[1]
-	alias := ""
-	if len(a.args) > 2 {
-		alias = a.args[2]
-	}
+	profileDir := positionals[0]
 
 	profile, err := registry.ReadProfile(profileDir)
 	if err != nil {

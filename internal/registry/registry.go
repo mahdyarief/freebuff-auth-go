@@ -39,10 +39,10 @@ type State struct {
 }
 
 type Profile struct {
-	ID       string
-	UserID   string
-	Email    string
-	Name     string
+	ID     string
+	UserID string
+	Email  string
+	Name   string
 }
 
 type Manager struct {
@@ -492,8 +492,8 @@ func (m *Manager) migrateOriginal(state *State) {
 			if err == nil {
 				dir := m.snapshotOriginal(key)
 				if _, err := register(state, *prof, dir, true, ""); err != nil {
-			// Non-fatal: registration from migrateOriginal should not block the rest
-		}
+					// Non-fatal: registration from migrateOriginal should not block the rest
+				}
 			}
 		}
 	}
@@ -605,7 +605,9 @@ func Register(state *State, profile Profile, dir string, original bool, alias st
 	}
 	for i := range state.Accounts {
 		a := state.Accounts[i]
-		if a.ConfigDir == dir || (original && a.Original) {
+		// Same directory, the live/original slot, or the same Freebuff user:
+		// re-registering must update the entry, never append a duplicate.
+		if a.ConfigDir == dir || (original && a.Original) || (profile.ID != "" && a.UserID == profile.ID) {
 			if alias != "" {
 				if collision(state, i, alias) {
 					return Account{}, fmt.Errorf("alias collides with another account identifier")

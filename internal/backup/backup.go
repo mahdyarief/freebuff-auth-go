@@ -107,6 +107,9 @@ func Cleanup(backupsDir string, prefix string, maxKeep int) error {
 
 	entries, err := os.ReadDir(backupsDir)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 

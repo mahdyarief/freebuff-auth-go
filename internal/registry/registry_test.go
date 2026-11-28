@@ -143,3 +143,28 @@ func TestRegister_Collision(t *testing.T) {
 		t.Fatalf("expected alias collision, got %v", err)
 	}
 }
+
+func TestRegister_SameUserIsUpdatedNotDuplicated(t *testing.T) {
+	state := &State{Version: 1, Accounts: []Account{}}
+	profile := Profile{ID: "uid-1", UserID: "uid-1", Email: "a@test.com"}
+
+	first, err := Register(state, profile, "/tmp/profile-a", false, "")
+	if err != nil {
+		t.Fatalf("first register: %v", err)
+	}
+
+	// Same Freebuff user from another directory: update, don't append.
+	again, err := Register(state, profile, "/tmp/profile-b", false, "work")
+	if err != nil {
+		t.Fatalf("second register: %v", err)
+	}
+	if len(state.Accounts) != 1 {
+		t.Fatalf("expected 1 account, got %d", len(state.Accounts))
+	}
+	if again.Key != first.Key {
+		t.Fatalf("expected the same account key, got %q then %q", first.Key, again.Key)
+	}
+	if again.Alias != "work" || again.ConfigDir != "/tmp/profile-b" {
+		t.Fatalf("expected the entry to be updated, got %+v", again)
+	}
+}

@@ -200,3 +200,10 @@ func TestExists(t *testing.T) {
 		t.Fatal("expected Exists to return true for existing file")
 	}
 }
+
+func TestCleanup_MissingDirIsNotAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := Cleanup(filepath.Join(dir, "nope"), "registry", 5); err != nil {
+		t.Fatalf("expected no error for missing backups dir, got %v", err)
+	}
+}
