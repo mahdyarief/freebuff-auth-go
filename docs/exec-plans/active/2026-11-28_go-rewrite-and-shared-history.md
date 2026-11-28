@@ -325,8 +325,8 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 
 ### Fase 3: Rilis
 
-- ☐ **T13 Harness:** lint arsitektur (termasuk `history`/`credits` ↛ `tokenstore`), secret scan fixture, docs check, larangan path home asli di test.
-- ☐ **T14 Docs:** README (migrasi dari Rust, paralel, shared history, rename, saldo + catatan privasi), `internals.md`, ADR-0001 (rewrite Go), ADR-0002 (token store), ADR-0003 (shared history), ADR-0004 (model run paralel), ADR-0005 (saldo via endpoint session internal).
+- ☑ **T13 Harness:** `internal/harness` — lint arsitektur (`history`/`credits` ↛ `registry`/`tokenstore`), secret scan (pola kredensial nyata; fixture `fake-*` lolos), docs check, larangan path home asli di `_test.go`. `TestRepositoryPassesHarness` menjalankan semuanya atas repo, plus `make harness`.
+- ☑ **T14 Docs:** README ditulis ulang (migrasi dari Rust, run paralel, shared history + catatan privasi korelasi, rename, saldo + catatan privasi, daftar perintah), ADR-0001/0002/0003/0004/0005 lengkap, `docs/internals/README.md` ada.
 - ☐ **T15 Release:** GoReleaser, 6 target, checksum (butuh izin user).
 - ☐ **T16 Uji manual nyata** (M1–M6) di salinan profil (butuh izin user).
 

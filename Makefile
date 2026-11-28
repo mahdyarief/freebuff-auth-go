@@ -1,4 +1,4 @@
-.PHONY: build test clean vet verify verify-full
+.PHONY: build test clean vet verify verify-full harness
 
 build:
 	go build -o bin/freebuff-auth ./cmd/freebuff-auth
@@ -9,6 +9,9 @@ build:
 
 test:
 	go test ./...
+
+harness:
+	go test -run TestRepositoryPassesHarness -v ./internal/harness
 
 test-ci: vet test
 	@echo "=== CI tests passed ==="
