@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag like v0.1.0 (or v0.1.0-rc.1 for a prerelease on npm "next"):
 #   git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
-# Needs repository secret NPM_TOKEN (npm automation/granular token with publish
-# rights for freebuff-auth and freebuff-auth-*). See docs/RELEASING.md.
+# No npm token: publishing uses npm trusted publishing (OIDC). Every package
+# must have this repo + release.yml as its Trusted Publisher. See docs/RELEASING.md.
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # GitHub release + assets
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing (OIDC) + provenance
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,8 +57,10 @@ jobs:
           cache: true
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
+      - name: npm with trusted publishing support (>= 11.5.1)
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Resolve version
         id: v
@@ -99,8 +101,10 @@ jobs:
             gh release create "$tag" "${assets[@]}" "${flags[@]}"
           fi
 
+      # No token: npm trusts this workflow via OIDC. Each package must list
+      # mahdyarief/freebuff-auth-go + release.yml as a Trusted Publisher on
+      # npmjs.com (see docs/RELEASING.md).
       - name: Publish to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PROVENANCE: '1'
         run: npm/scripts/publish.sh "${{ steps.v.outputs.version }}"

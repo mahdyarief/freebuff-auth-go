@@ -33,25 +33,55 @@ signal unchanged.
 2. **Claim the names.** All 7 names were free on 2026-11-28 (`npm view <name>` gave 404).
    The first publish claims them, and the account that publishes must be the one that
    keeps them.
-3. **Token.** Create an npm *granular access token* with read and write access to
-   packages, then add it to the GitHub repo:
-   **Settings → Secrets and variables → Actions → New repository secret**, named `NPM_TOKEN`.
-   Before the first publish the packages don't exist yet, so the token needs
-   permission for all packages (or a classic Automation token). After the first
-   release, narrow it to the 7 package names.
-4. **Provenance.** Nothing to configure. The workflow has `id-token: write`, and the
-   `repository.url` in every package matches this repo.
+3. **First publish, by hand.** npm can only attach a Trusted Publisher to a package
+   that already exists, so version 0.1.0 is published from your machine (npm asks
+   for your 2FA code; no token is created):
+
+   ```bash
+   npm login
+   make dist VERSION=v0.1.0
+   make npm-build VERSION=v0.1.0
+   npm/scripts/publish.sh 0.1.0        # platform packages first, then freebuff-auth
+   ```
+
+   Then push the tag (`git push origin v0.1.0`) so the workflow creates the GitHub
+   Release. Its npm step skips versions that are already published.
+4. **Trusted publishing.** On npmjs.com, for **each of the 7 packages**:
+   **Settings → Trusted Publisher → GitHub Actions**, with organization or user
+   `mahdyarief`, repository `freebuff-auth-go`, workflow filename `release.yml`
+   (no environment). After that, every tag publishes from CI through OIDC, with
+   provenance, and there is no `NPM_TOKEN` secret to store, rotate or leak.
+   Optionally set **Publishing access** to "Require two-factor authentication and
+   disallow tokens" on each package.
+
+   Do not create a token that bypasses 2FA: npm is revoking those (January 2027).
 
 ## Cutting a release
 
-```bash
-# 1. Check everything locally. Nothing is published.
-make release-check VERSION=v0.1.0
+After the one-time setup, a release is one command:
 
-# 2. Bump nothing by hand: the version comes from the tag.
-git tag -a v0.1.0 -m "v0.1.0"
-git push origin main v0.1.0
+```bash
+make release VERSION=v0.1.1
 ```
+
+`scripts/release-tag.sh` refuses unless you are on `main`, tracked files are
+committed, `main` equals `origin/main` and the tag is new. It then runs
+`make release-check` (nothing is published), asks `[y/N]`, and creates and pushes
+the annotated tag. The tag starts `release.yml`: tests on 3 OSes, 6 binaries,
+npm smoke test, GitHub Release, then npm publish through trusted publishing. The
+version comes from the tag; nothing is bumped by hand. `YES=1` skips the prompt.
+
+The manual equivalent:
+
+```bash
+make release-check VERSION=v0.1.1
+git tag -a v0.1.1 -m "v0.1.1"
+git push origin v0.1.1
+```
+
+If the workflow fails halfway, re-run it from the Actions tab: already-published
+packages are skipped. A broken version cannot be republished; ship a patch and
+`npm deprecate freebuff-auth@0.1.1 "use 0.1.2"`.
 
 Prereleases (`v0.1.0-rc.1`) become a GitHub prerelease and the npm dist-tag `next`.
 Users install them with `npm i -g freebuff-auth@next`, and `latest` is not touched.
@@ -66,6 +96,7 @@ Users install them with `npm i -g freebuff-auth@next`, and `latest` is not touch
 | `make npm-smoke VERSION=v0.1.0` | Pack and install this machine's package in the sandbox, then run it |
 | `make npm-publish-dry-run VERSION=v0.1.0` | `npm publish --dry-run` for all 7 packages |
 | `make release-check VERSION=v0.1.0` | `verify-full` + everything above |
+| `make release VERSION=v0.1.1` | `release-check`, confirm, then create and push the tag |
 
 ## If something goes wrong
 

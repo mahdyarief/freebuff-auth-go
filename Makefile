@@ -7,7 +7,7 @@ PKG     := github.com/mahdyarief/freebuff-auth-go
 SANDBOX := scripts/sandbox.sh
 
 .PHONY: help build vet test harness e2e verify cross-vet smoke verify-full test-ci docs clean _smoke-internal \
-	dist npm-test npm-build npm-smoke npm-publish-dry-run release-check
+	dist npm-test npm-build npm-smoke npm-publish-dry-run release-check release
 
 help:
 	@echo "Targets (none of them touch your real ~/.config, keychain or the Freebuff API):"
@@ -30,6 +30,7 @@ help:
 	@echo "  npm-smoke VERSION=v0.1.0      Install the packed packages in the sandbox and run them"
 	@echo "  npm-publish-dry-run VERSION=v0.1.0   npm publish --dry-run for all 7 packages"
 	@echo "  release-check VERSION=v0.1.0  verify-full + all of the above"
+	@echo "  release VERSION=v0.1.1        release-check, then create + push the tag (CI publishes to npm)"
 
 build:
 	$(GO) build -o bin/freebuff-auth ./cmd/freebuff-auth
@@ -115,6 +116,10 @@ npm-publish-dry-run: _need-version
 
 release-check: _need-version verify-full dist npm-test npm-build npm-smoke npm-publish-dry-run
 	@echo "=== release-check $(VERSION): ready to tag (nothing was published) ==="
+
+# Asks before pushing the tag. YES=1 skips the prompt.
+release: _need-version
+	scripts/release-tag.sh $(VERSION)
 
 clean:
 	rm -rf bin/ dist/ npm/out/

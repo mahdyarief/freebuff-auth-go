@@ -3,7 +3,8 @@
 # Platform packages go first so freebuff-auth never points at a missing version.
 # Re-runnable: versions already on the registry are skipped.
 #
-#   npm/scripts/publish.sh 0.1.0            # real publish (CI, NODE_AUTH_TOKEN set)
+#   npm/scripts/publish.sh 0.1.0            # real publish (CI via trusted publishing,
+#                                           # or locally after `npm login`; npm asks for 2FA)
 #   DRY_RUN=1 npm/scripts/publish.sh 0.1.0  # npm publish --dry-run
 #   PROVENANCE=1 ...                        # add --provenance (GitHub Actions OIDC only)
 set -euo pipefail
