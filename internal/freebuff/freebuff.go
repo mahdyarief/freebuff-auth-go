@@ -1,0 +1,153 @@
+package freebuff
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+)
+
+// MaxCredentialsBytes is the maximum size of credentials.json we'll read.
+const MaxCredentialsBytes int64 = 2 * 1024 * 1024
+
+// Profile represents a parsed freebuff profile from credentials.json.
+type Profile struct {
+	ID             string `json:"id"`
+	Email          string `json:"email"`
+	UserID         string `json:"user_id"`
+	FingerprintID  string `json:"fingerprintId"`
+	FingerprintHash string `json:"fingerprintHash"`
+	AuthToken      string `json:"authToken,omitempty"`
+	TokenStore     string `json:"tokenStore,omitempty"`
+	Name           string `json:"name,omitempty"`
+}
+
+// ReadProfile reads and validates a credentials.json from dir.
+// Format: { "default": { id, email, user_id, fingerprintId, fingerprintHash, authToken?, tokenStore?, name? } }
+// Returns nil if the file doesn't exist or is invalid.
+func ReadProfile(dir string) (*Profile, error) {
+	path := filepath.Join(dir, "credentials.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("opening %s: %w", path, err)
+	}
+	if info.Size() > MaxCredentialsBytes {
+		return nil, fmt.Errorf("credentials file exceeds %d bytes", MaxCredentialsBytes)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxCredentialsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse nested format: { "default": { ... } }
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("invalid JSON in %s: %w", path, err)
+	}
+	raw, ok := root["default"]
+	if !ok {
+		return nil, fmt.Errorf("credentials.json missing 'default' profile in %s", path)
+	}
+	var prof Profile
+	if err := json.Unmarshal(raw, &prof); err != nil {
+		return nil, fmt.Errorf("invalid default profile in %s: %w", path, err)
+	}
+
+	// Validate required fields
+	if prof.ID == "" || prof.Email == "" {
+		return nil, fmt.Errorf("freebuff credentials.json lacks required fields (id, email) in %s", path)
+	}
+	if prof.FingerprintID == "" || prof.FingerprintHash == "" {
+		return nil, fmt.Errorf("freebuff credentials.json lacks fingerprint fields in %s", path)
+	}
+	hasToken := prof.AuthToken != "" || prof.TokenStore == "keychain"
+	if !hasToken {
+		return nil, fmt.Errorf("freebuff credentials.json lacks authToken or tokenStore=keychain in %s", path)
+	}
+	if len(prof.ID) > 512 || len(prof.Email) > 512 {
+		return nil, fmt.Errorf("invalid freebuff profile identifier size in %s", path)
+	}
+	return &prof, nil
+}
+
+// ResolveBinary finds the freebuff binary.
+// Order: FREEBUFF_BIN env, PATH via exec.LookPath, ~/.config/manicode/freebuff(.exe).
+func ResolveBinary() (string, error) {
+	// Check FREEBUFF_BIN env first
+	if v := os.Getenv("FREEBUFF_BIN"); v != "" {
+		return v, nil
+	}
+
+	// Look in PATH
+	if path, err := exec.LookPath("freebuff"); err == nil {
+		return path, nil
+	}
+
+	// Check common locations
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	// Determine binary name based on OS
+	binName := "freebuff"
+	if runtime.GOOS == "windows" {
+		binName = "freebuff.exe"
+	}
+
+	candidates := []string{
+		filepath.Join(home, ".config", "manicode", binName),
+	}
+
+	for _, cand := range candidates {
+		if _, err := os.Stat(cand); err == nil {
+			return cand, nil
+		}
+	}
+
+	return "", fmt.Errorf("freebuff binary not found; set FREEBUFF_BIN or ensure freebuff is in PATH")
+}
+
+// Run runs freebuff with the given config dir and args.
+// It sets FREEBUFF_CONFIG_DIR to configDir and passes args to freebuff.
+// stdin, stdout, stderr are connected to the parent process.
+// Signals are forwarded.
+func Run(configDir string, args []string) error {
+	binaryPath, err := ResolveBinary()
+	if err != nil {
+		return fmt.Errorf("finding freebuff: %w", err)
+	}
+
+	// Set up environment
+	env := os.Environ()
+	// Override FREEBUFF_CONFIG_DIR
+	env = append(env, "FREEBUFF_CONFIG_DIR="+configDir)
+
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Env = env
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	return cmd.Run()
+}
+
+// Env returns the environment variables needed to run freebuff with a given config dir.
+func Env(configDir string) []string {
+	return []string{
+		"FREEBUFF_CONFIG_DIR=" + configDir,
+	}
+}

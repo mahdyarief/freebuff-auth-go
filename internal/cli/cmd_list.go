@@ -1,0 +1,218 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+)
+
+func (a *App) cmdList(mgr *registry.Manager) error {
+	state, err := mgr.List()
+	if err != nil {
+		return err
+	}
+
+	if len(state.Accounts) == 0 {
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"accounts": []interface{}{},
+			})
+		}
+		fmt.Fprintln(os.Stderr, "No accounts registered.")
+		return nil
+	}
+
+	activeKey := state.Active
+	if activeKey == "" && len(state.Accounts) > 0 {
+		activeKey = state.Accounts[0].Key
+	}
+
+	for i, acc := range state.Accounts {
+		isActive := acc.Key == activeKey
+		prefix := "  "
+		if isActive {
+			prefix = "> "
+		}
+
+		name := ""
+		if acc.Alias != "" {
+			name = acc.Alias
+		} else {
+			name = acc.Email
+		}
+		line := fmt.Sprintf("%s%d. %s <%s>", prefix, i+1, name, acc.UserID)
+		if isActive {
+			line += " [active]"
+		}
+		fmt.Println(line)
+
+		if acc.Name != "" && acc.Alias == "" {
+			fmt.Fprintf(os.Stderr, "   Name: %s\n", acc.Name)
+		}
+		fmt.Fprintf(os.Stderr, "   Config: %s\n", acc.ConfigDir)
+		if acc.CreatedAtUnix > 0 {
+			fmt.Fprintf(os.Stderr, "   Added: %s\n", registry.AddedAtLocal(acc.CreatedAtUnix))
+		}
+	}
+
+	if a.jsonMode {
+		accounts := make([]map[string]interface{}, 0, len(state.Accounts))
+		for _, acc := range state.Accounts {
+			accounts = append(accounts, map[string]interface{}{
+				"key":             acc.Key,
+				"user_id":         acc.UserID,
+				"email":           acc.Email,
+				"name":            acc.Name,
+				"alias":           acc.Alias,
+				"config_dir":      acc.ConfigDir,
+				"active":          acc.Key == activeKey,
+				"created_at_unix": acc.CreatedAtUnix,
+			})
+		}
+		return a.jsonOutput(true, map[string]interface{}{
+			"accounts": accounts,
+			"active":   activeKey,
+		})
+	}
+
+	return nil
+}
+
+func (a *App) cmdAdd(mgr *registry.Manager) error {
+	if len(a.args) < 2 {
+		return fmt.Errorf("usage: freebuff-auth add <profile-dir> [alias]")
+	}
+
+	profileDir := a.args[1]
+	alias := ""
+	if len(a.args) > 2 {
+		alias = a.args[2]
+	}
+
+	profile, err := registry.ReadProfile(profileDir)
+	if err != nil {
+		return fmt.Errorf("reading profile: %w", err)
+	}
+	if profile == nil {
+		return fmt.Errorf("no valid credentials.json found in %s", profileDir)
+	}
+
+	return mgr.Edit(func(state *registry.State) error {
+		acc, err := registry.Register(state, *profile, profileDir, false, alias)
+		if err != nil {
+			return err
+		}
+
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"account": acc,
+			})
+		}
+
+		fmt.Printf("Added account %s (%s)\n", acc.Email, acc.UserID)
+		if alias != "" {
+			fmt.Printf("  Alias: %s\n", alias)
+		}
+		fmt.Printf("  Key: %s\n", acc.Key)
+		return nil
+	})
+}
+
+func (a *App) cmdLogin(mgr *registry.Manager) error {
+	alias := ""
+	for _, arg := range a.args[1:] {
+		if arg != "--run" {
+			alias = arg
+			break
+		}
+	}
+
+	return mgr.Edit(func(state *registry.State) error {
+		profile, err := registry.ReadProfile(mgr.OriginalDir)
+		if err != nil {
+			return fmt.Errorf("reading live profile: %w", err)
+		}
+		if profile == nil {
+			return fmt.Errorf("no valid credentials.json found in %s", mgr.OriginalDir)
+		}
+
+		acc, err := registry.Register(state, *profile, mgr.OriginalDir, true, alias)
+		if err != nil {
+			return err
+		}
+
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"account": acc,
+			})
+		}
+
+		fmt.Printf("Logged in as %s (%s)\n", acc.Email, acc.UserID)
+		return nil
+	})
+}
+
+func (a *App) cmdImport(mgr *registry.Manager) error {
+	if len(a.args) < 2 {
+		return fmt.Errorf("usage: freebuff-auth import <profile-dir> [alias]")
+	}
+
+	profileDir := a.args[1]
+	alias := ""
+	if len(a.args) > 2 {
+		alias = a.args[2]
+	}
+
+	profile, err := registry.ReadProfile(profileDir)
+	if err != nil {
+		return fmt.Errorf("reading profile: %w", err)
+	}
+	if profile == nil {
+		return fmt.Errorf("no valid credentials.json found in %s", profileDir)
+	}
+
+	// Import: copy profile to managed directory
+	importDir, err := mgr.SnapshotOriginal("import-" + profile.ID[:8])
+	if err != nil {
+		return fmt.Errorf("creating import directory: %w", err)
+	}
+
+	return mgr.Edit(func(state *registry.State) error {
+		acc, err := registry.Register(state, *profile, importDir, false, alias)
+		if err != nil {
+			return err
+		}
+
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"account":  acc,
+				"imported": importDir,
+			})
+		}
+
+		fmt.Printf("Imported account %s (%s)\n", acc.Email, acc.UserID)
+		fmt.Printf("  From: %s\n", profileDir)
+		fmt.Printf("  To: %s\n", importDir)
+		return nil
+	})
+}
+
+func (a *App) cmdUsage(mgr *registry.Manager) error {
+	fmt.Println(`Freebuff-auth is a multi-account manager for the Freebuff CLI.
+
+It allows you to:
+- Register multiple Freebuff accounts
+- Switch between accounts easily
+- Share chat history across accounts (opt-in)
+- Run Freebuff with any account
+
+Quick start:
+  freebuff-auth login          # Login and register your first account
+  freebuff-auth list           # List all registered accounts
+  freebuff-auth switch 2       # Switch to account #2
+  freebuff-auth run -- --help  # Run freebuff with current account
+
+Use "freebuff-auth help" for a list of all commands.`)
+	return nil
+}

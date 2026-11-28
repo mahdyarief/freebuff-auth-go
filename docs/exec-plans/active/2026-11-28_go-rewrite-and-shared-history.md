@@ -1,244 +1,420 @@
-# Rewrite freebuff-auth (Rust → Go) + shared chat history antar akun
+# Rewrite freebuff-auth (Rust → Go): shared history, multi-account paralel, rename, saldo Freebucks
 
 | Field | Value |
 |---|---|
-| Status | draft |
+| Status | active |
 | Owner | |
-| Date | 2026-11-28 |
-| Related | `../freebuff-auth-rust` (sumber), `../agy-auth` (referensi arsitektur/harness), Codebuff `cli/src/project-files.ts`, `cli/src/utils/config-dir.ts`, `sdk/src/run-state.ts`, `sdk/src/run.ts` |
+| Date | 2026-11-28 (revisi 3: + saldo Freebucks D5) |
+| Related | `../freebuff-auth-rust` (sumber), `../agy-auth` (referensi arsitektur/harness), https://github.com/CodebuffAI/freebuff (client Freebuff, tanpa server) |
 
 ## Objective
 
-Port `freebuff-auth` v0.2.0 ke Go sebagai **drop-in replacement** (registry `accounts.json` v1, path, env var dan perintah CLI tetap sama), mengadopsi struktur `agy-auth` (`internal/cli` + `CommandSpec`, JSON envelope, backup, harness `make verify`), memperbaiki bug/keterbatasan versi Rust, dan menambah fitur **shared history**: satu riwayat chat Freebuff (`/history`, `--continue`) yang terlihat dari semua akun.
+Port `freebuff-auth` v0.2.0 ke Go sebagai **drop-in replacement**: `accounts.json` v1, path, env var, nama binary, dan perintah tetap sama. Di atas itu, empat kemampuan end-to-end ditambahkan:
+
+1. **Shared history (opt-in).** Satu riwayat chat Freebuff (`/history`, `--continue`) terlihat dan bisa di-resume dari semua akun.
+2. **Multi-account paralel.** `freebuff-auth run -a <akun>` menjalankan beberapa akun bersamaan di satu device tanpa saling mengganggu.
+3. **Rename profil.** `freebuff-auth rename <akun> <nama>` (dan tombol `r` di picker).
+4. **Cek saldo Freebucks.** `freebuff-auth credits` per akun, dan kolom saldo di `freebuff-auth list`, sehingga terlihat akun mana yang masih punya bucks.
+
+## Insiden 2026-11-28 (wajib dibaca sebelum lanjut)
+
+Implementasi pertama T1–T6 menambahkan target `verify-full` di `Makefile` yang menjalankan `./bin/freebuff-auth switch 1`, `rotate`, `list` dan lainnya **tanpa** `FREEBUFF_AUTH_HOME`/`FREEBUFF_CONFIG_DIR` sementara. Akibatnya pada data asli user:
+
+- `~/.config/freebuff-auth/accounts.json` tinggal **1 akun** (sebelumnya 6 entri, 5 user unik). Tidak ada backup.
+- `~/.config/manicode/credentials.json` ditimpa oleh `switch`/`rotate`.
+- Folder `profiles/*` (8 dir) dan item keychain **masih utuh**, jadi data bisa dipulihkan lewat `import`.
+
+Selain itu, `go test ./...` "hijau" karena **tidak ada file test**. Klaim "T1–T6 complete" di revisi sebelumnya tidak berlaku. Statusnya sekarang *implemented, unverified*.
+
+Aturan yang lahir dari insiden ini (ditegakkan di Fase R):
+
+- Tidak ada perintah, test, atau target Makefile yang boleh berjalan tanpa sandbox. Lihat "Sandbox guard".
+- "Lulus" hanya berarti test yang benar-benar menguji perilaku. Paket tanpa `_test.go` gagal di `make verify`.
 
 ## Context
 
-### Kelayakan shared history — hasil riset (2026-11-28)
-
-**Kesimpulan: MUNGKIN dan relatif aman**, karena riwayat murni file lokal dan tidak berisi kredensial. Ada tiga caveat (lihat Risks).
-
-Bukti dari source Codebuff (`CodebuffAI/codebuff@main`) dan inspeksi instalasi lokal (Freebuff 0.2.38, win32-x64):
+### Fakta Freebuff yang sudah terverifikasi
 
 | Fakta | Sumber | Implikasi |
 |---|---|---|
-| Chat dir = `<configDir>/projects/<basename(projectRoot)>/chats/<chatId>/` | `cli/src/project-files.ts` | Riwayat ikut `FREEBUFF_CONFIG_DIR` → saat ini **terpecah per profil** |
-| `getConfigDir()` = `FREEBUFF_CONFIG_DIR` (absolut) atau `~/.config/manicode` | `cli/src/utils/config-dir.ts` | `credentials.json` dan `projects/` ada di dir yang sama |
-| `chatId` = `new Date().toISOString().replace(/:/g,'-')` | chat-history code | ID unik secara praktis; lokal: 49 chat di 7 lokasi, **0 tabrakan** |
-| Isi chat: `run-state.json`, `chat-messages.json`, `chat-meta.json`, `chat-title.txt`, `log.jsonl` | lokal + `run-state-storage.ts`, `chat-meta.ts`, `logger.ts` | Semua JSON/teks biasa |
-| `/history` dan `--continue` hanya `readdir`/baca file lokal, tanpa fetch server | `chat-history.ts`, `chat-history-store.ts` | Cukup tautkan/gabung direktori |
-| `RunState` = `{sessionState, output, traceSessionId, inference?}`, tanpa token/userId | `sdk/src/run-state.ts`, inspeksi lokal | Aman dibaca akun lain |
-| Tiap prompt membuat `runId` baru di akun aktif (`POST /api/v1/agent-runs`) | `sdk/src/impl/database.ts` | Resume di akun B ditagih/dicatat di akun B |
-| `message-history.json` di root config = array string (riwayat prompt ↑/↓) | lokal | Bisa ikut dibagikan (merge) |
-| `device-key.json` berisi `privateKey` + `registrations` per `user:<id>` | lokal, `cli/src/utils/freebuff-device-key.ts` | **JANGAN PERNAH** dibagikan; dipakai menandatangani request session/completions per akun |
-| Saat resume, agent utama mengirim `ancestorRunIds: initialAgentState.ancestorRunIds` ke `/api/v1/agent-runs`; untuk agent utama nilainya `[]` (dicek di `run-state.json` lokal) | `packages/agent-runtime/src/run-agent-step.ts:1344`, lokal | Tidak ada `runId` akun lama yang dikirim sebagai parent; run baru murni milik akun aktif |
-| `traceSessionId = previousRun?.traceSessionId ?? option ?? randomUUID()` | `sdk/src/run.ts:819` | Satu-satunya pengikat lintas akun; bila dihapus dari `run-state.json`, SDK membuat UUID baru |
-| `message-history.json`: `MAX_HISTORY_SIZE = 1000`, simpan 1000 terakhir | `cli/src/utils/message-history.ts:17` | Batas untuk merge |
-| Token: `Bun.secrets({service:'freebuff-cli', name:<path credentials.json>})`, satu item per file di semua OS; file `credentials.json` berisi `tokenStore:'keychain'` tanpa `authToken`; bila keychain gagal, token tetap di file | `cli/src/utils/auth-token-store.ts` | Isolasi per profil berlaku di Windows/macOS/Linux |
-| Windows Credential Manager: target `freebuff-cli/<path absolut credentials.json>` (Generic) | `cmdkey /list` lokal | Format target diketahui; `go-keyring` memakai `service:user`, jadi tidak cocok, harus pakai `wincred` langsung |
+| Chat dir = `<configDir>/projects/<basename(projectRoot)>/chats/<chatId>/` | `cli/src/project-files.ts:55-62` | Riwayat ikut `FREEBUFF_CONFIG_DIR`, jadi saat ini terpecah per profil |
+| `getConfigDir()` = `FREEBUFF_CONFIG_DIR` (harus absolut) atau `~/.config/manicode` | `cli/src/utils/config-dir.ts` | `credentials.json`, `device-key.json`, `projects/` ada di dir yang sama |
+| `chatId` = `new Date().toISOString().replace(/:/g,'-')` | chat-history code | Unik per milidetik; data lokal: 49 chat di 7 lokasi, 0 tabrakan |
+| Isi chat: `run-state.json`, `chat-messages.json`, `chat-meta.json`, `chat-title.txt`, `log.jsonl` | lokal + `run-state-storage.ts`, `chat-meta.ts`, `logger.ts` | JSON/teks biasa; `log.jsonl` berisi `userId` |
+| `/history` & `--continue` hanya membaca file lokal; `--continue` tanpa id memilih mtime terbaru `run-state.json`/`chat-messages.json` | `chat-history.ts`, `getMostRecentChatDir` | Cukup tautkan/gabung direktori |
+| `RunState` = `{sessionState, output, traceSessionId, inference?}`, tanpa token/userId | `sdk/src/run-state.ts` | Aman dibaca akun lain |
+| Resume: agent utama mengirim `ancestorRunIds: []`; run baru dibuat atas nama akun aktif | `packages/agent-runtime/src/run-agent-step.ts:1344`, `sdk/src/impl/database.ts:411` | Tidak ada runId lama yang dikirim sebagai parent |
+| `traceSessionId = previousRun?.traceSessionId ?? option ?? randomUUID()` | `sdk/src/run.ts:819` | Satu-satunya pengikat lintas akun; bila dihapus, SDK membuat UUID baru |
+| BYOK: `inference.connectionId` beda menghasilkan error "bound to a different inference connection" | `sdk/src/run.ts:630-662` | Chat BYOK tidak bisa di-resume lintas akun |
+| `message-history.json`: array string, `MAX_HISTORY_SIZE = 1000` | `cli/src/utils/message-history.ts:17` | Merge dengan batas 1000 |
+| Token: `Bun.secrets({service:'freebuff-cli', name:<abs path credentials.json>})`, satu item per file; bila keychain gagal, token tetap di file | `cli/src/utils/auth-token-store.ts` | Isolasi per profil di semua OS; **memindah dir profil memutus token** |
+| Windows: Generic credential `freebuff-cli/<path>` | `cmdkey /list` lokal | `go-keyring` (`service:user`) tidak cocok, pakai `wincred` |
+| `device-key.json`: private key + registrasi per `user:<id>`, menandatangani request session/completions | `cli/src/utils/freebuff-device-key.ts` | Tidak pernah dibagikan |
+| Multi-instance didukung: "never take a sibling session", takeover kapasitas butuh konfirmasi | `cli/src/hooks/__tests__/freebuff-multi-session.test.tsx` | Dua akun paralel aman; satu akun di dua terminal juga didukung Freebuff |
 
-Catatan: `github.com/CodebuffAI/freebuff` hanya berisi client (`cli`, `sdk`, `common`, `packages/agent-runtime`). Handler server `/api/v1/agent-runs` tidak ada di repo, sehingga perilaku server tetap diverifikasi lewat uji manual T16.
+### Fakta API saldo (client source, belum diuji ke server)
 
-### Bug dan keterbatasan versi Rust yang diperbaiki
+| Fakta | Sumber |
+|---|---|
+| `GET {base}/api/v1/freebuff/session`, `base` = `NEXT_PUBLIC_CODEBUFF_APP_URL` atau `https://codebuff.com`. Header: `Authorization: Bearer <authToken>`, `x-fb-timezone: <IANA zone>` | `cli/src/utils/freebuff-session-api.ts` (`sessionBaseUrl`, `requestFreebuffSession`), `common/src/util/freebucks-timezone.ts` |
+| Header device-signature (`device-key.json`) hanya ditambahkan bila ada catalog; GET polos tidak membutuhkannya | `freebuff-session-api.ts` (`if (catalog) … freebuffDeviceHeaders`) |
+| Header heartbeat (`FREEBUFF_HEARTBEAT_HEADER`) membuat server **tidak** mengirim saldo; jangan kirim header heartbeat/instance/multi-session | Komentar "A bare heartbeat omits balances and quotas" |
+| Respons memuat `freebucks: { balance, daily{limit,spent,remaining,resetAt,streakBonus?,note?}, wallet{balance,monthlyBonus,monthlyUsage?}, quotaExempt?, claimableGrantFreebucks? }`. `balance = daily.remaining + wallet.balance`. Satuan Freebucks; client mengonversi ke "jam" untuk tampilan | `common/src/types/freebuff-session.ts` (`FreebuffFreebucksInfo`, `…Window`, `…Wallet`) |
+| `daily.note` bisa berisi `FREEBUCKS_SHARED_DEVICE_NOTE`: akun-akun di satu device bisa berbagi satu pool harian | Komentar `FreebuffFreebucksWindow.note` |
+| Legacy: `POST {base}/api/v1/usage` body `{"fingerprintId":"cli-usage","authToken":…}` → `usage`, `remainingBalance`, `balanceBreakdown`, `next_quota_reset` (kredit model Codebuff lama) | `cli/src/hooks/use-usage-query.ts` |
 
-1. Keychain hanya lewat `secret-tool` (Linux). Di Windows/macOS gagal diam-diam.
-2. `which_in_path("freebuff")` tidak paham `PATHEXT`, dan fallback path-nya khusus Unix. Di Windows binary ada di `~/.config/manicode/freebuff.exe`. Pakai `exec.LookPath` + kandidat per-OS.
-3. `edit()` menyalin file kredensial sambil memegang lock dan mengabaikan semua error (`let _ =`).
-4. `credentials.json` live ditimpa tanpa backup.
-5. `selected()` menolak jika kredensial live ≠ akun, padahal `run` memakai dir profil, bukan live. Ini inkonsisten.
-6. Tidak ada exit code/kategori error yang stabil untuk `--json`.
-7. Riwayat chat terpecah antara `~/.config/manicode` (jalan `freebuff` langsung) dan `profiles/<id>` (jalan `freebuff-auth run`).
+Kode server `/api/v1/agent-runs` tidak open source, jadi perilaku server (resume lintas akun) diverifikasi lewat uji manual M3.
 
-### Status `freebuff-auth-go` saat ini
+### Bug Rust yang diperbaiki
 
-Hanya ada `internal/registry` (≈750 baris, port parsial) dan `cmd/frauth/main.go` yang mengimpor `internal/cli` yang belum ada. `go.sum` belum ada, jadi `go build` gagal. Kode registry dipakai ulang setelah review, tidak ditulis ulang dari nol.
+1. Keychain hanya `secret-tool` (Linux).
+2. Lookup binary tidak paham `PATHEXT`; Windows memasang `~/.config/manicode/freebuff.exe`.
+3. Penyalinan kredensial di dalam lock dengan error diabaikan.
+4. Kredensial live ditimpa tanpa backup.
+5. `run` menolak bila kredensial live ≠ akun, padahal `run` tidak memakai dir live.
+6. Tidak ada kode error stabil untuk `--json`.
+7. Riwayat terpecah antara dir live dan profil.
+8. Paralel hanya bisa lewat `switch`, yang mengubah state global (race antar terminal).
 
-## Scope
+## CLI akhir (referensi)
 
-### In scope
+Semua perintah Rust tetap ada dan kompatibel. Yang **tebal** baru atau berubah.
 
-- Paritas perintah: `list|ls [--active]`, `add`, `login`, `import`, `switch|use [QUERY] [--run]`, `rotate [--run]`, `remove|rm --yes`, `alias set|clear|list`, `current`, `status`, `path|paths`, `run -- ARGS`, `usage`, global `--json`, `--no-color`, picker interaktif.
-- Dua binary: `freebuff-auth` dan `freebuff-switch` (wrapper picker). `cmd/frauth` diganti nama agar drop-in.
-- Fitur baru: `run --account|-a QUERY` untuk menjalankan beberapa akun paralel tanpa `switch`, `history` (`status|enable|disable|sync|doctor|export`), backup + `clean`, `doctor`, envelope JSON v1 + taksonomi error, help dari `CommandSpec`.
-- Token store lintas OS (setelah spike T0).
-- Harness ala agy-auth: `make verify`, lint arsitektur, secret scan, fixture kontrak.
+| Perintah | Fungsi |
+|---|---|
+| `list\|ls [--active] [**--no-credits**] [**--refresh**]` | Tabel akun: nomor, nama, email, aktif, **sesi berjalan**, **kolom Bucks** (saldo Freebucks, D5), tanggal |
+| **`credits [Q\|--all] [--refresh] [--json]`** | Detail saldo per akun: total, pool harian (limit/spent/remaining/reset), wallet, bonus bulanan, catatan server |
+| `add [--alias N]` | Daftarkan profil default (`~/.config/manicode`) |
+| `login [--alias N]` | `freebuff login` di profil baru terisolasi (**ikut shared history bila aktif**) |
+| `import DIR [--alias N]` | Daftarkan dir profil yang sudah ada |
+| `switch\|use [Q] [--run]` | Ganti akun default + dir live |
+| `rotate [--run]` | Round-robin akun default |
+| `run [**-a\|--account Q**] [-- ARGS]` | Jalankan Freebuff. Tanpa `-a` memakai akun aktif; **dengan `-a` tidak mengubah state apa pun (aman paralel)** |
+| **`rename Q NAME`**, **`rename Q --clear`** | Ganti nama tampilan profil (alias) |
+| `alias set\|clear\|list` | Tetap ada; `rename` adalah alias ramah untuk `alias set` |
+| `remove\|rm Q --yes` | Lupakan registrasi, dir tidak dihapus; **ditolak bila akun sedang berjalan** |
+| `current`, `status`, `path\|paths`, `usage` | Seperti Rust; **`status` menampilkan sesi berjalan dan mode history** |
+| **`sessions [--json]`** | Daftar proses Freebuff yang diluncurkan freebuff-auth: pid, akun, cwd, mulai |
+| **`history status\|enable\|disable\|sync\|doctor\|export`** | Shared history |
+| **`doctor`** | Cek binary, keychain, profil, link history, registry, **jangkauan API saldo** |
+| **`backup list`**, **`clean`** | Backup registry/kredensial/history, retensi 5 |
+| `freebuff-switch [--run] [**--no-activate**]` | Picker; `--no-activate` = pilih lalu `run -a` tanpa switch; tombol **`r` rename**, `d` hapus; **kolom Bucks dari cache** |
+| Global: `--json`, `--no-color` | Envelope `{ok,data}` / `{ok:false,error:{code,message}}`, exit code per kategori |
 
-### Out of scope
+## Desain
 
-- Quota/usage API (tetap "tidak didukung", sama seperti Rust).
-- Login OAuth langsung (tetap lewat `freebuff login` resmi).
-- Sinkronisasi riwayat antar **mesin** (cloud). Hanya antar akun di satu mesin.
-- Distribusi Nix/npm (menyusul; GoReleaser cukup untuk v1).
+### D1. Model run (single dan paralel)
 
-## Desain shared history
+```text
+freebuff-auth run -a work -- --continue 2026-11-28T10-15-30.123Z
+  1. resolve "work" (lock baca saja) → Account; verifyProfile
+  2. history pre-hook (lihat D2): sync-in bila mode sync; fresh-trace bila perlu
+  3. tulis <home>/run/<pid>.json {account_key, pid, started_at, cwd, args_hash, chat_id?}
+  4. exec freebuff: env FREEBUFF_CONFIG_DIR=<profil>, stdin/stdout/stderr diwariskan,
+     sinyal Ctrl+C diteruskan (Windows: proses anak di console group yang sama)
+  5. tunggu exit → history post-hook (sync-out, update owners index) → hapus run/<pid>.json
+  6. keluar dengan exit code freebuff
+```
+
+- `run -a` **tidak** menyentuh `active`, `previous`, maupun `~/.config/manicode`. `run` tanpa `-a` = `run -a <active>` (paritas).
+- `run/<pid>.json` basi (pid mati) dibersihkan oleh `sessions`, `status`, dan `doctor`. Cek pid: `os.FindProcess` + signal 0 (Unix) atau `OpenProcess` (Windows).
+- `remove` dan `history disable` ditolak bila ada sesi berjalan untuk akun terkait (`--force` untuk override).
+- Bila `--continue <id>` diminta dan chat itu sedang dipakai sesi lain (`run/*.json` dengan `chat_id` sama), muncul peringatan: dua proses akan saling menimpa `run-state.json`. Butuh `--force`.
+- `switch` saat ada sesi berjalan diizinkan. Sesi berjalan tidak terpengaruh, karena memakai dir profilnya sendiri.
+
+### D2. Shared history
 
 ```text
 ~/.config/freebuff-auth/
-  accounts.json                 (v1, kompatibel Rust; TIDAK diubah skemanya)
-  config.json                   (baru: {"history":{"mode":"link|sync|off"}})
+  accounts.json              v1, kompatibel Rust (skema tidak diubah)
+  config.json                {"history":{"mode":"off|link|sync","fresh_trace":true}}
   shared/
-    projects/<project>/chats/<chatId>/...   ← satu sumber kebenaran
+    projects/<project>/chats/<chatId>/...   satu sumber kebenaran
     message-history.json
-  backups/history-<ts>.tar.gz, credentials-<ts>.json, registry-<ts>.json
+    owners.json              {chatId: {last_account_key, updated_at}}
+  run/<pid>.json             sesi berjalan
+  backups/                   registry-<ts>.json, credentials-<ts>.json, history-<ts>.tar.gz
   profiles/<key>/
-    credentials.json, device-key.json, settings.json, analytics-id.json   ← tetap per akun
-    projects  →  junction/symlink ke ../../shared/projects
-~/.config/manicode/projects     →  junction/symlink ke shared/projects (dir live)
+    credentials.json device-key.json settings.json analytics-id.json   per akun
+    projects → junction/symlink ke shared/projects
+    message-history.json     di-merge (bukan link)
+~/.config/manicode/projects  → junction/symlink ke shared/projects (dir live)
 ```
 
-**Mode `link` (default bila didukung).** `projects/` di setiap profil dan di dir live diganti **directory junction** (Windows, tanpa admin/Developer Mode) atau **symlink** (Unix). Freebuff menulis langsung ke store bersama, jadi riwayat langsung terlihat, bahkan jika dua akun berjalan bersamaan. Tabrakan `chatId` butuh dua sesi baru dalam milidetik yang sama, jadi diabaikan.
+- **Allowlist:** hanya `projects/` dan `message-history.json` yang dibagikan. Selain itu tetap per akun. Paket `internal/history` tidak boleh mengimpor `internal/tokenstore` atau membaca `credentials.json`/`device-key.json` (lint arsitektur + test).
+- **Mode `link` (default bila filesystem mendukung).** Directory junction di Windows (tanpa admin) atau symlink di Unix. Freebuff menulis langsung ke store bersama, jadi sesi paralel dari akun berbeda langsung saling melihat chat baru. Chat baru tidak bertabrakan karena ID per milidetik.
+- **Mode `sync` (fallback FAT/network share).** Pre-hook: merge `shared → profil`. Post-hook: merge `profil → shared` di bawah `shared/.history.lock`. Unit merge = satu folder chat. Untuk konflik `chatId` sama, menang yang `run-state.json`/`chat-messages.json`-nya lebih baru; yang kalah disimpan ke `backups/`. Salin pakai temp + rename per file, dan lewati chat yang ditulis < 2 detik lalu oleh sesi lain yang masih hidup.
+- **`message-history.json`** selalu di-merge (symlink file di Windows butuh hak khusus). Pre-hook mengisi profil dari shared; post-hook menggabungkan kembali di bawah lock: urutan dipertahankan, duplikat berurutan dibuang, simpan 1000 terakhir. Dua sesi paralel aman karena masing-masing menulis file profilnya sendiri dan merge terjadi saat keluar.
+- **Owners index + fresh trace.** Post-hook mencatat chat yang `run-state.json`-nya berubah selama sesi sebagai milik akun itu. Bila `fresh_trace=true` (default saat enable), pre-hook `run -a B` menghapus `traceSessionId` dari chat yang owner-nya bukan B (atomic rewrite JSON), lalu menandainya di `owners.json`. Hasilnya, SDK membuat trace baru dan akun tidak terkorelasi lewat trace. Batasan: resume yang dipilih dari layar `/history` di dalam TUI tidak bisa dicegat. Karena itu pre-hook memproses **semua** chat milik akun lain yang belum ditandai, secara inkremental: hanya chat yang owner-nya berubah sejak run terakhir, sehingga tidak perlu mem-parse ulang ratusan MB.
+- **`history enable`:**
+  1. Tolak bila ada sesi berjalan atau proses `freebuff` aktif.
+  2. Tampilkan peringatan korelasi akun dan minta konfirmasi (`--yes`).
+  3. Backup tar.gz semua `projects/` + `message-history.json`.
+  4. Pindahkan isi semua profil + dir live ke shared (rename bila satu volume; copy+verify+hapus bila beda volume; konflik seperti mode sync).
+  5. Ganti setiap `projects/` dengan link, merge semua `message-history.json`.
+  6. Isi `owners.json` dari lokasi asal tiap chat, lalu tulis `config.json`.
 
-**Mode `sync` (fallback).** Untuk filesystem tanpa link (FAT, beberapa network share): merge dua arah per-`chatId` sebelum `run`/`switch` dan sesudah proses `freebuff` keluar. Untuk `chatId` yang sama, menang file dengan mtime `run-state.json`/`chat-messages.json` terbaru, dan yang kalah dibackup.
+  Langkah dicatat di `shared/.migration.json`, sehingga proses idempoten dan bisa dilanjutkan.
+- **`history disable [--keep-only-active]`:** hapus link, salin shared ke setiap profil (atau hanya profil aktif), lalu mode = off. Shared tidak dihapus sampai `clean --history`.
+- **Akun baru:** bila mode ≠ off, `login`/`add`/`import` membuat link **sebelum** `freebuff login` dijalankan, atau segera setelah registrasi untuk `add`/`import` (gabungkan dulu isi `projects/` lamanya).
+- **`history doctor [--fix]`** mendeteksi:
+  - link putus, atau `projects/` yang kembali menjadi dir asli (`--fix`: merge lalu re-link);
+  - chat BYOK (peringatan bahwa chat itu hanya bisa di-resume di akun asal);
+  - tabrakan basename project;
+  - `owners.json` yang menunjuk akun terhapus;
+  - migrasi yang setengah jalan.
+- **`history export [--project P] FILE`:** tar.gz tanpa `log.jsonl`.
 
-**`message-history.json`** adalah file, dan symlink file di Windows butuh hak khusus. Karena itu file ini selalu memakai merge: union berurutan, dedupe entry berurutan, batas N entri seperti di Freebuff (cek batas aslinya di T0). Merge dilakukan saat `switch`/`run`, sebelum dan sesudahnya.
+### D3. Rename profil
 
-**Yang tidak pernah dibagikan (allowlist, bukan denylist):** hanya `projects/` dan `message-history.json` yang dibagikan. `credentials.json`, `device-key.json`, `settings.json`, `analytics-id.json`, `freebuff-metadata.json` dan binary tetap per akun.
+- `rename Q NAME` = set alias (validasi Rust: 1–64 karakter, tanpa kontrol/spasi di tepi, bukan angka murni, bukan `-`, unik case-insensitive terhadap alias/email/user_id/key akun lain). `rename Q --clear` menghapusnya.
+- Nama tampil di `list`, picker, `sessions`, `current`, dan pesan `run`. Kolom "name" di tabel memakai alias lalu email.
+- **Folder profil tidak di-rename.** Item keychain di-key oleh path absolut `credentials.json`, sehingga memindah folder memutus token. Dir tetap `profiles/<uuid>`. (Bila kelak diperlukan: perintah terpisah `profile move` yang menyalin token ke item path baru lalu menghapus yang lama. Out of scope v1.)
+- Picker: tombol `r` membuka input inline dengan nama lama terisi; Enter menyimpan, Esc batal, string kosong = clear.
+- Rename aman dilakukan saat akun sedang berjalan, karena hanya metadata registry yang berubah.
 
-**`history enable`:**
-1. Tolak jika ada proses `freebuff` yang berjalan (cek proses, atau `--force`).
-2. Backup semua `projects/` (tar.gz).
-3. Pindahkan isi semua profil dan dir live ke `shared/projects` (rename bila satu volume, copy+verify+hapus bila beda volume; konflik ditangani seperti mode sync).
-4. Ganti setiap `projects/` dengan link.
-5. Tulis `config.json`.
+### D4. Sandbox guard (dari insiden)
 
-Proses ini idempoten dan bisa dilanjutkan bila terputus. Setiap langkah dicatat agar `doctor` bisa memperbaiki.
+- Env `FREEBUFF_AUTH_SANDBOX=<dir>`: bila diset, binary menolak berjalan (exit 70) kecuali `FREEBUFF_AUTH_HOME` **dan** `FREEBUFF_CONFIG_DIR` keduanya berada di bawah `<dir>`, dan `FREEBUFF_BIN` menunjuk fake.
+- `TestMain` di setiap paket yang menyentuh filesystem menyetel `HOME`/`USERPROFILE`, `FREEBUFF_AUTH_HOME`, dan `FREEBUFF_CONFIG_DIR` ke `t.TempDir()`, plus `FREEBUFF_AUTH_STORAGE=file`. Test gagal bila path mana pun resolve ke home asli.
+- Semua target Makefile yang menjalankan binary memakai `scripts/sandbox.sh` / `sandbox.ps1`, yang membuat dir sementara, mengekspor env di atas, dan menghapusnya setelah selesai.
+- Backup registry otomatis sebelum **setiap** write (`backups/registry-<ts>.json`, retensi 5). Insiden seperti ini jadi bisa dipulihkan dengan satu perintah.
 
-**`history disable`:** hapus link lalu salin store bersama ke setiap profil (default), atau hanya ke profil aktif (`--keep-only-active`).
+### D5. Saldo Freebucks (`credits` + kolom `list`)
 
-**Profil baru** (`login`/`add`/`import`): bila mode ≠ off, buat link `projects/` **sebelum** menjalankan `freebuff login`.
+**Sumber data.** `GET {base}/api/v1/freebuff/session` dengan token akun.
+- `base` = `FREEBUFF_AUTH_API_URL`, lalu `NEXT_PUBLIC_CODEBUFF_APP_URL`, lalu `https://codebuff.com`. Trailing slash dibuang.
+- Header hanya `Authorization: Bearer <token>`, `x-fb-timezone` (zona IANA lokal, bila bisa ditentukan), `User-Agent: freebuff-auth/<versi>`, `Accept: application/json`.
+- **Tidak** mengirim header heartbeat, instance, multi-session, takeover, model, wallet-spend, atau device-signature. Tujuannya murni baca dan tidak terlihat seperti sesi.
+- Hanya metode GET. POST (admission) dan DELETE tidak pernah dipanggil.
+- Fallback opsional `--source usage`: `POST /api/v1/usage` (legacy), dipakai hanya bila endpoint session mengembalikan 404/405.
 
-**`history doctor`** mendeteksi:
-- link putus, atau `projects/` yang kembali menjadi dir asli (Freebuff atau user menghapus link);
-- chat dengan `run-state.json.inference.source != "codebuff"` (BYOK), lalu memberi peringatan bahwa chat itu hanya bisa di-resume di akun asalnya;
-- tabrakan basename project (perilaku upstream: dua repo bernama sama berbagi satu dir).
+**Token.**
+- Dibaca lewat `freebuff.ReadProfile` + `tokenstore` (sesuai `tokenStore` di `credentials.json`). Read-only: tidak me-refresh token dan tidak menulis `credentials.json`.
+- Token tidak pernah dicetak, di-log, disimpan di cache, atau dimasukkan ke pesan error. Error HTTP dilaporkan hanya sebagai status + kode.
 
-**`history export`:** arsip tanpa `log.jsonl` (berisi `userId`/`fingerprintId`).
+**Paket.** `internal/credits` (client HTTP + parser + cache).
+- API: `Fetch(ctx, base, token) (Snapshot, error)`, `Snapshot{Balance, Daily{Limit,Spent,Remaining,ResetAt,StreakBonus,Note}, Wallet{Balance,MonthlyBonus,Monthly*}, QuotaExempt, FetchedAt}`.
+- Parser toleran: field yang tidak ada → nil, ditampilkan `n/a`. Field tak dikenal diabaikan. `freebucks` null/tidak ada → status `unavailable`.
+- Arah import: `credits` hanya memakai stdlib + `fsx`; token diberikan oleh `cli` sebagai string. `credits` ↛ `tokenstore`/`registry`.
 
-## Expected paths
+**Cache.** `<home>/cache/credits.json` (0600), key = uuid akun, isi snapshot + `fetched_at` + status. Tanpa token. TTL default 60 detik (`config.json: credits.ttl_seconds`).
+
+**`list`.**
+- Default mengambil saldo semua akun **paralel** (maks. 4 bersamaan, timeout 4 detik per akun, total ≤ 6 detik), lalu menampilkan tabel. Akun yang cache-nya masih segar tidak di-fetch ulang kecuali `--refresh`.
+- Kolom `Bucks`: `balance` dibulatkan, misal `42`. Akhiran `*` = dari cache lama (fetch gagal), `—` = belum pernah berhasil, `!auth` = token ditolak (401/403), `∞` = `quotaExempt`.
+- `--no-credits` atau `config.json: credits.in_list=false` → tanpa network, kolom diambil dari cache bila ada.
+- Bila ada `daily.note` shared-device, tampilkan satu baris catatan di bawah tabel: saldo harian beberapa akun bisa berasal dari pool yang sama.
+- JSON: setiap entri `list --json` mendapat `credits: {status, balance, daily, wallet, fetched_at, stale}` atau `null`.
+- Exit code `list` tidak berubah karena kegagalan saldo. Kegagalan hanya tampil di kolom/`stale`.
+
+**`credits`.**
+- Tanpa argumen = akun aktif; `Q` = satu akun; `--all` = semua.
+- Tampilan per akun: total, pool harian `remaining/limit` (spent, streak bonus, reset dalam waktu lokal + relatif), wallet, bonus bulanan + pemakaian bulanan bila ada, `quotaExempt`, catatan server.
+- Selalu fetch (abaikan TTL) kecuali `--cached`.
+- Exit code: 0 sukses; kategori `auth` bila 401/403; `network` bila semua fetch gagal.
+
+**Picker.** Kolom Bucks dari cache saja (tanpa network) agar picker tetap instan; tombol `c` me-refresh saldo baris terpilih.
+
+**Sandbox.** Bila `FREEBUFF_AUTH_SANDBOX` aktif, `base` wajib host loopback (`127.0.0.1`/`localhost`/`::1`); selain itu exit 70. Test tidak pernah menghubungi `codebuff.com`.
+
+**Privasi.** Memanggil API = request jaringan atas nama tiap akun dari satu IP/device. Untuk `list` ini terjadi otomatis, jadi README dan output `credits --help` menyebutkannya. Pengguna yang tidak mau cukup set `credits.in_list=false`.
+
+## Arsitektur dan path
 
 ```text
-cmd/freebuff-auth/main.go          cmd/freebuff-switch/main.go     cmd/harness/main.go
-internal/freebuff/   credentials.json parse/validate, ReadProfile, binary lookup, run (env FREEBUFF_CONFIG_DIR)
-internal/tokenstore/ keychain per-OS + file fallback (satu-satunya yang menyentuh keychain)
-internal/registry/   accounts.json v1, lock, resolve query, alias, register, switch/rotate/remove
-internal/history/    store bersama, link (junction/symlink), merge, migrate, doctor, export
-internal/fsx/        atomic write 0600/0700, link_windows.go/link_unix.go, copy-verify
-internal/backup/     nama bertimestamp, retensi 5 (port agy-auth)
-internal/cli/        app.go, spec.go, cmd_*.go, picker.go, table.go, render.go, jsonout.go, errors.go
-internal/harness/    port ringkas dari agy-auth (lint arsitektur, secret, docs, verify)
-harness/fixtures/    credentials.{file,keychain,invalid}.json, accounts.rust-v0.2.0.json, chats/
-docs/                README, internals.md, adr/0001..0003, exec-plans/
+cmd/freebuff-auth/  cmd/freebuff-switch/  cmd/harness/
+internal/freebuff/    credentials parse/validate, ResolveBinary, Exec (env, sinyal, exit code)
+internal/tokenstore/  keychain per-OS + file (satu-satunya yang menyentuh keychain)
+internal/registry/    accounts.json v1, lock, query, alias/rename, register, switch/rotate/remove
+internal/runs/        run/<pid>.json, cek pid hidup, sesi per akun/chat
+internal/credits/     client GET saldo Freebucks, parser toleran, cache TTL (D5)
+internal/history/     store, link, merge, owners, fresh-trace, migrate, doctor, export
+internal/fsx/         atomic write, PrivateDir, CopyVerify, Link (junction/symlink)
+internal/backup/      timestamp + retensi
+internal/sandbox/     guard D4
+internal/cli/         perintah, spec, picker, tabel, JSON
+internal/testutil/fakefreebuff/   binary Freebuff palsu untuk integrasi/e2e
+internal/testutil/fakeapi/        httptest server palsu untuk endpoint saldo
+e2e/                  skenario J1–J16 (go test -tags e2e)
+scripts/sandbox.{sh,ps1}
 ```
 
-Arah import: `cli → {registry, history, freebuff, backup}`, `registry → {freebuff, tokenstore, fsx, backup}`, `history → {fsx, backup}`, `freebuff → tokenstore`. `history` **tidak boleh** mengimpor `tokenstore` (lint arsitektur menegakkan bahwa modul history tidak bisa menyentuh kredensial).
+Arah import: `cli → {registry, runs, history, credits, freebuff, backup, sandbox}`; `credits → fsx`; `registry → {freebuff, tokenstore, fsx, backup}`; `history → {fsx, backup, runs}`; `runs → fsx`; `freebuff → tokenstore`. `history` ↛ `tokenstore`/`registry`; `credits` ↛ `tokenstore`/`registry`.
+
+## Fake Freebuff (dasar semua test integrasi)
+
+`internal/testutil/fakefreebuff` di-build sekali di `TestMain`, lalu `FREEBUFF_BIN` diarahkan ke hasilnya. Perilakunya:
+
+| Invocation | Perilaku |
+|---|---|
+| `login` | Tulis `$FREEBUFF_CONFIG_DIR/credentials.json` (identitas dari env `FAKE_USER_ID`, `FAKE_EMAIL`, `tokenStore:"file"`, token sintetis) |
+| *(tanpa arg)* | Buat chat baru `projects/<basename(cwd)>/chats/<iso-ms>/` berisi 5 file, dengan `run-state.json` ber-`traceSessionId` acak; tambah entri ke `message-history.json`; tidur `FAKE_SLEEP_MS` |
+| `--continue [id]` | Cari chat (id, atau mtime terbaru seperti Freebuff); gagal exit 3 bila tidak ada; append pesan; catat `traceSessionId` yang terbaca ke stdout |
+| selalu | Tulis `$FAKE_REPORT_DIR/<pid>.json` berisi `FREEBUFF_CONFIG_DIR`, user id dari credentials, args, dan exit code; exit dengan `FAKE_EXIT` |
+
+## Fake API saldo
+
+`internal/testutil/fakeapi` = `httptest.Server`; base URL diberikan lewat `FREEBUFF_AUTH_API_URL`. Fixture sintetis, token palsu (`fake-token-<n>`).
+
+| Kondisi | Perilaku |
+|---|---|
+| `GET /api/v1/freebuff/session` dengan token terdaftar | 200 + fixture `freebucks` milik token itu |
+| Token tak dikenal | 401 |
+| Mode `slow` | Tidur > timeout, untuk menguji timeout dan fallback cache |
+| Mode `shape-old` / `shape-missing` | Tanpa `wallet` / tanpa `freebucks`, untuk parser toleran |
+| Mode `shared-note` | `daily.note` berisi catatan shared device |
+| Selalu | Catat setiap request (metode, path, nama header) supaya test bisa memastikan: hanya GET, tanpa header heartbeat/instance/device, token tidak bocor di query string |
+
+## Skenario end-to-end (e2e/, wajib hijau)
+
+| ID | Skenario | Langkah | Hasil yang diharapkan |
+|---|---|---|---|
+| J1 | Setup dan kompatibilitas | Fixture `accounts.json` hasil Rust v0.2.0 + 3 profil; `list --json` | 3 akun, urutan dan `created_at_unix` sama; file tetap bisa dibaca ulang oleh parser Rust (fixture golden) |
+| J2 | Tambah akun | `login --alias work` (fake) | Akun baru aktif, dir `profiles/<uuid>`, backup registry dibuat |
+| J3 | Rename | `rename work kantor`; `rename 2 kantor` | Nama tampil di list/current; percobaan kedua error `conflict` (exit 4) |
+| J4 | Run paralel | `run -a 1` dan `run -a kantor` bersamaan (`FAKE_SLEEP_MS=2000`) | Kedua report memakai config dir benar; `sessions` menampilkan 2; `accounts.json` + dir live checksum-nya tidak berubah |
+| J5 | Switch saat berjalan | J4 + `switch 3` di tengah | Sesi berjalan tetap di akunnya; `active` = 3 |
+| J6 | Enable history | Profil dengan chat masing-masing; `history enable --yes` | Jumlah chat shared = union ID; semua `projects/` jadi link; backup ada; `message-history` gabungan ≤1000 |
+| J7 | Resume lintas akun | Chat dibuat via `run -a A`; lalu `run -a B -- --continue <id>` | Fake menemukan chat; `traceSessionId` terbaca kosong (fresh trace); `owners.json[id]=B` |
+| J8 | Paralel + shared | `run -a A` dan `run -a B` bersamaan, masing-masing membuat chat | Setelah selesai, kedua chat terlihat dari profil A, B, dan dir live; `message-history` berisi entri kedua sesi |
+| J9 | Akun baru mewarisi history | Mode link, `login` akun C | `profiles/C/projects` adalah link; `--continue <id A>` dari C berhasil |
+| J10 | Disable dan rollback | `history disable`; jalankan parser Rust pada `accounts.json` | Setiap profil punya salinan lengkap (checksum sama dengan shared); registry tetap v1 |
+| J11 | Mode sync | Paksa `mode=sync` (link tidak tersedia), ulangi J7 + J8 | Hasil sama, plus konflik `chatId` menghasilkan backup sisi yang kalah |
+| J12 | Keamanan | Semua skenario | Tidak ada perubahan pada `credentials.json`/`device-key.json` oleh paket history (hash sebelum = sesudah); `remove` akun yang sedang jalan ditolak |
+| J13 | Crash migrasi | Kill di tiap langkah `history enable` (hook test), lalu ulangi | Akhirnya konsisten, tanpa chat hilang |
+| J14 | List dengan bucks | 3 akun, fakeapi memberi saldo 42 / 0 / 401; `list` lalu `list --json` | Kolom Bucks `42`, `0`, `!auth`; JSON `credits.status` sesuai; exit 0; request paralel ≤4; hanya GET |
+| J15 | Cache dan offline | J14, lalu fakeapi dimatikan; `list`, `list --no-credits`, `credits --all` | `list` menampilkan `42*` (stale); `--no-credits` tanpa request; `credits --all` exit kategori `network` |
+| J16 | Keamanan saldo | Semua skenario saldo | Token tidak muncul di stdout/stderr/log/cache (grep); `credentials.json` hash tidak berubah; sandbox menolak base non-loopback (exit 70) |
 
 ## Tasks
 
-Setiap task: tulis test dulu (RED), implementasi (GREEN), `make verify`, commit kecil.
+Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ belum, ◐ ada kode tanpa test, ☑ selesai dan terverifikasi.
 
-### Fase 0: Spike dan fondasi
+### Fase R: Remediasi insiden (kerjakan pertama)
 
-- **T0 Token store (sebagian besar sudah terjawab, lihat Context).** Sudah dipastikan: per-path, `service=freebuff-cli`, Windows target `freebuff-cli/<credPath>`, batas history 1000. Sisa: pastikan atribut macOS (`kSecAttrService`/`kSecAttrAccount`) dan Linux (`service`/`account` + schema `com.oven-sh.bun.Secret`, dari Rust) dengan membaca source `Bun.secrets` di repo oven-sh/bun. Output: ADR-0002.
-- **T1 Bootstrap repo.** Rename modul/cmd, `go mod tidy`, Makefile (`build`, `verify`, `verify-full`), CI matrix (linux/mac/windows), `.githooks`, AGENTS.md. Kriteria: `go build ./...` dan `go test ./...` hijau di 3 OS.
-- **T2 `internal/fsx` + `internal/backup`.** Atomic write (temp, fsync, rename, fsync dir di Unix), `PrivateDir`, `CopyVerify`, `Link`/`IsLink`/`Unlink` (Windows junction via `golang.org/x/sys/windows` `FSCTL_SET_REPARSE_POINT` atau `mklink /J`; Unix `os.Symlink`). Test: link round-trip di `t.TempDir()`, rename lintas volume disimulasikan.
+- ☑ **R1 Sandbox.** `internal/sandbox` (D4), `scripts/sandbox.{sh,ps1}`, perbaiki `Makefile` agar `verify-full` hanya berjalan di sandbox, dan `make verify` gagal bila ada paket non-`cmd` tanpa `_test.go`.
+- ☑ **R2 Backup registry otomatis** sebelum setiap write, plus `backup list` dan `backup restore <file>`.
+- ☐ **R3 Pemulihan data user (manual, oleh user).** Jangan diotomasi oleh agent. Runbook ada di bagian "Pemulihan".
 
-### Fase 1: Paritas inti
+### Fase 0–1: Fondasi dan paritas
 
-- **T3 `internal/tokenstore`.** Interface `Get/Set/Delete(credPath)`, satu file per backend: `tokenstore_windows.go` (`github.com/danieljoos/wincred`, target `freebuff-cli/<credPath>`), `tokenstore_darwin.go`, `tokenstore_linux.go` (Secret Service via D-Bus, fallback `secret-tool`), plus backend `file` untuk test (`FREEBUFF_AUTH_STORAGE=file`). Saat menyalin profil, token disalin ke item baru dengan path tujuan, sesuai perilaku Rust. Test tidak boleh menyentuh keychain asli (diguard env, seperti agy-auth).
-- **T4 `internal/freebuff`.** `ReadProfile` (batas 2 MiB, field wajib `id,email,fingerprintId,fingerprintHash`, token atau `tokenStore=keychain`), `ResolveBinary` (`FREEBUFF_BIN`, `exec.LookPath`, `~/.config/manicode/freebuff(.exe)`, kandidat per-OS), `Run(configDir,args)` yang meneruskan stdin/stdout/sinyal dan exit code. Port 5 test Rust.
-- **T5 `internal/registry` (review dan rapikan kode yang ada).** Kompatibel baca/tulis `accounts.json` v1 Rust (fixture golden dari Rust v0.2.0). Pindahkan penyalinan file **keluar** dari lock, propagasikan error, backup sebelum menimpa kredensial live. Pertahankan semantik `register` (re-login dir yang sama memperbarui identitas), `ResolveIndex` (`-`, nomor, key, user_id, email/alias case-insensitive, ambigu → error), dan validasi alias.
-- **T6 `internal/cli` + `CommandSpec`.** Semua perintah paritas; `--json` dengan envelope `{ok,data}`/`{ok:false,error:{code,message}}`; exit code per kategori (usage=2, not_found=3, conflict=4, io=5). Test golden output (`NO_COLOR`) dan JSON.
-- **T6b `run --account|-a QUERY` (paralel multi-akun).** Masalah di Rust: menjalankan akun kedua butuh `switch`, padahal `switch` mengubah `active` global dan menimpa kredensial `~/.config/manicode`. Dua terminal yang `switch` hampir bersamaan bisa menjalankan akun yang salah, dan `freebuff` yang dijalankan langsung ikut berganti akun. Solusi: `run -a <nomor|alias|email|key> -- ARGS` me-resolve akun (read-only lock), `verify_profile`, lalu menjalankan `freebuff` dengan `FREEBUFF_CONFIG_DIR=<profil akun>`. **Tidak** mengubah `active`/`previous` dan **tidak** menyentuh dir live. `run` tanpa `-a` tetap memakai akun aktif (paritas). Hapus juga pengecekan "live credentials ≠ akun" dari jalur `run`, karena `run` tidak memakai dir live. Juga tambahkan `freebuff-switch --run --no-activate` (picker yang hanya menjalankan, tanpa switch). Dasar keamanan: tiap profil punya `credentials.json`, item keychain, dan `device-key.json` sendiri; CLI Freebuff mendukung multi-instance ("never take a sibling session", `cli/src/hooks/__tests__/freebuff-multi-session.test.tsx`). Test: dua proses `FREEBUFF_BIN` palsu berjalan bersamaan dengan `-a A` dan `-a B` menerima `FREEBUFF_CONFIG_DIR` yang benar, sementara `accounts.json` dan dir live tidak berubah (checksum). Satu proses `run -a` yang sedang jalan saat `switch` di terminal lain tetap memakai akunnya.
-- **T7 Picker dan tabel.** Port `ui.rs` memakai row model dan table width-aware dari agy-auth (`x/term` raw mode, `go-runewidth`); hapus akun dari picker dengan konfirmasi. Test lewat `creack/pty` (Unix) plus unit test state machine (lintas OS).
-- **T8 `freebuff-switch`.** Picker, lalu opsional `--run`; jeda/“Press Enter” hanya bila dijalankan dari jendela baru (deteksi, bukan selalu).
+- ☑ **T0 Token store riset** (Context). Sisa: atribut macOS/Linux dari source Bun, dan ADR-0002.
+- ◐ **T1 Bootstrap** (Makefile, module, cmd). Sisa: CI matrix 3 OS.
+- ☑ **T2 `fsx` + `backup`.** Test atomic write dan CopyVerify. Sisa: test junction Windows tanpa admin.
+- ☑ **T3 `tokenstore`.** Test backend file. Sisa: test keychain di belakang `FREEBUFF_AUTH_KEYRING_TEST=1`.
+- ☑ **T4 `freebuff`.** Test `ReadProfile` (port 5 test Rust), `ResolveBinary`. Sisa: PATHEXT, `Exec` exit code/env dengan fake.
+- ☑ **T5 `registry`.** Test backup otomatis, `ResolveIndex`, alias collision. Sisa: golden Rust v0.2.0, re-login, penyalinan di luar lock.
+- ☑ **T6 `cli`.** Test perintah paritas. Sisa: golden teks/JSON + exit code per kategori.
+- ☑ **T6a Fake Freebuff** `internal/testutil/fakefreebuff` (tabel "Fake Freebuff") + `internal/testutil/fakebin` (build sekali, set `FREEBUFF_BIN`). Test: login, 5 file chat, `--continue` id/mtime/exit 3, fresh trace kosong, report `<pid>.json`, `FAKE_EXIT`.
+- ◐ **T6b `run -a` + `internal/runs` + `sessions`** (D1). Termasuk perbaikan pengecekan live di `run`, penolakan `remove` saat berjalan, peringatan chat sedang dipakai. E2E: J4, J5.
+- ☐ **T6c `rename`** (D3) + kolom nama di list/current/sessions. E2E: J3.
+- ☐ **T6d `internal/credits` + `credits`** (D5): client, parser toleran, cache, `internal/testutil/fakeapi`, sandbox loopback guard. Unit test parser (fixture penuh/lama/kosong), timeout, 401, cache TTL, assert header. E2E: J15, J16.
+- ☐ **T6e Kolom Bucks di `list`** (D5): fetch paralel terbatas + timeout, `--no-credits`, `--refresh`, `config.json credits.*`, catatan shared-device, field `credits` di JSON (golden). E2E: J14.
+- ☐ **T7 Picker dan tabel** (row model agy-auth, tombol `r`/`d`/`c`, kolom sesi berjalan, kolom Bucks dari cache). `switch` tanpa argumen jadi interaktif.
+- ☐ **T8 `freebuff-switch`** (`--run`, `--no-activate`, jeda hanya bila jendela baru).
+- ☐ **T8b E2E dasar** `e2e/` J1–J5 dan J14–J16 hijau di sandbox.
 
 ### Fase 2: Shared history
 
-- **T9 `internal/history` store dan merge.** `Scan(root)` menghasilkan `[]Chat{project,id,mtime,size}`; `Merge(src,dst,policy)` per-`chatId` dengan resolusi konflik dan backup sisi yang kalah; merge `message-history.json`. Fixture `harness/fixtures/chats/` (sintetis, tanpa data asli). Test: union, konflik, idempoten (merge dua kali = no-op), file parsial/korup dilewati dan dilaporkan.
-- **T10 `history enable/disable/status`.** Migrasi sesuai desain (dengan log langkah agar bisa dilanjutkan); deteksi proses `freebuff` berjalan; `status` menampilkan mode, jumlah chat, link per profil. Test: crash disimulasikan di tiap langkah lalu jalankan ulang hingga konsisten; `disable` mengembalikan data utuh (checksum).
-- **T11 Integrasi ke `login/add/import/switch/run`.** Buat link untuk profil baru; mode `sync` merge sebelum/sesudah `run`; `switch` menautkan dir live. Test e2e dengan `FREEBUFF_BIN` palsu (script Go di `testdata`) yang menulis chat baru ke `$FREEBUFF_CONFIG_DIR/projects/x/chats/<id>`; pastikan chat terlihat dari profil lain.
-- **T12 `history doctor` dan `history export`.** Perbaiki link putus (re-merge lalu re-link), peringatan BYOK `inference`, tabrakan basename; export tanpa `log.jsonl`.
+- ☐ **T9 `history` store, merge, `message-history` merge** (D2, unit test).
+- ☐ **T10 `history enable/disable/status`** + `.migration.json` + J6, J10, J13.
+- ☐ **T11 Integrasi hook ke `run/login/add/import/switch`** + J7, J8, J9, J11.
+- ☐ **T11b Owners index + fresh trace** + J7.
+- ☐ **T12 `history doctor [--fix]`, `history export`, `doctor`** + J12.
 
 ### Fase 3: Rilis
 
-- **T13 Harness.** Lint arsitektur (termasuk `history` ↛ `tokenstore`), secret scan pada fixture, docs check.
-- **T14 Docs.** README (migrasi dari Rust: cukup ganti binary), `internals.md`, ADR-0001 (rewrite Go), ADR-0002 (token store), ADR-0003 (shared history: link vs sync, allowlist).
-- **T15 Release.** GoReleaser (5 target seperti Rust + windows-arm64), checksum, nama binary sama.
-- **T16 Uji manual nyata (lihat Verification).**
+- ☐ **T13 Harness:** lint arsitektur (termasuk `history`/`credits` ↛ `tokenstore`), secret scan fixture, docs check, larangan path home asli di test.
+- ☐ **T14 Docs:** README (migrasi dari Rust, paralel, shared history, rename, saldo + catatan privasi), `internals.md`, ADR-0001 (rewrite Go), ADR-0002 (token store), ADR-0003 (shared history), ADR-0004 (model run paralel), ADR-0005 (saldo via endpoint session internal).
+- ☐ **T15 Release:** GoReleaser, 6 target, checksum (butuh izin user).
+- ☐ **T16 Uji manual nyata** (M1–M6) di salinan profil (butuh izin user).
+
+## Verifikasi
+
+```shell
+make verify        # vet + test (unit + integrasi fake), di sandbox
+make e2e           # go test -tags e2e ./e2e/... (J1–J16), di sandbox
+make verify-full   # verify + e2e + lint arsitektur + build 3 OS
+```
+
+Uji manual pada **salinan** profil (`FREEBUFF_AUTH_HOME=$TMP/fa`, salin 2 profil asli; keychain asli dipakai, jadi salin juga item keychain-nya, atau login ulang di profil uji):
+
+- **M1** `run -a A` dan `run -a B` di dua terminal, satu prompt masing-masing. Kredit tercatat di akun yang benar, dan tidak ada sesi yang saling ambil alih.
+- **M2** `history enable`, lalu `/history` di A menampilkan chat B.
+- **M3** `run -a B -- --continue <chat A>`, lalu kirim satu prompt. Tidak boleh ada error server. Bila ditolak, aktifkan fallback read-only (risiko R-b) dan catat di Decision log.
+- **M4** `freebuff` langsung tanpa wrapper setelah `switch` memakai history bersama.
+- **M5** `rename` saat sesi berjalan, lalu `list` dan `sessions` menampilkan nama baru.
+- **M6** `credits --all` dan `list` terhadap `codebuff.com` asli (dengan izin user). Angka harus sama dengan yang ditampilkan Freebuff (`/usage` atau panel sesi) untuk akun yang sama. Pastikan sesi Freebuff yang sedang berjalan tidak terganggu (tidak keluar, tidak ada takeover). Bila respons berbeda dari tipe di Context, perbarui parser dan catat di Decision log.
+
+## Pemulihan data user (R3, runbook untuk user)
+
+Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (beberapa user punya 2 dir, yaitu hasil login ulang). Langkah:
+
+1. Backup dulu: salin `~/.config/freebuff-auth` dan `~/.config/manicode/credentials.json` ke tempat aman.
+2. Untuk setiap user unik, pilih dir profil dengan `credentials.json` terbaru yang punya item keychain (`cmdkey /list | findstr freebuff-cli`), lalu `freebuff-auth import <dir> --alias <nama>`.
+   - Perhatian: `import` di versi Rust **dan** Go saat ini juga menyalin kredensial ke dir live.
+3. `freebuff-auth list`, lalu `switch` ke akun yang biasa dipakai.
+4. Dir duplikat jangan dihapus sampai semua akun terbukti bisa `run`.
 
 ## Risks
 
-- **Akun saling tertaut di sisi vendor.** `traceSessionId` lama ikut terkirim saat chat akun A di-resume dari akun B, sehingga server bisa mengorelasikan kedua akun. `ancestorRunIds` agent utama `[]`, jadi tidak ikut. Ini juga bisa bersinggungan dengan ToS Freebuff soal multi-akun (cek sendiri). Mitigasi: fitur **opt-in** (`history enable`), peringatan eksplisit saat enable, dan opsi `history share --fresh-trace` yang menghapus `traceSessionId` dari `run-state.json` ketika chat dibuka dari akun lain (SDK lalu membuat UUID baru, `sdk/src/run.ts:819`). Ini terpisah dari tautan junction, jadi perlu mode sync untuk `run-state.json`, atau patch saat `run` sebelum freebuff dijalankan.
-- **Server menolak resume lintas akun.** Risikonya rendah: client tidak mengirim `runId` lama sebagai parent dan run baru dibuat atas nama akun aktif, tapi handler server tidak open source. Mitigasi: uji manual T16; bila ditolak, mode fallback "share read-only": riwayat tampil di `/history`, resume membuat chat baru dari `chat-messages.json`.
-- **Chat BYOK** terikat `inference.connectionId`, sehingga resume di akun lain error "bound to a different inference connection". Mitigasi: dilaporkan `doctor` dan didokumentasikan.
-- **Update Freebuff mengubah layout** (nama file, lokasi). Mitigasi: hanya bergantung pada `projects/` sebagai direktori opaque; merge berbasis nama folder chat; `doctor` mendeteksi bila link diganti dir asli.
-- **Token store** sudah dipastikan per path di semua OS (`auth-token-store.ts`), jadi isolasi profil aman. Sisa risikonya: atribut keychain macOS/Linux belum dicek langsung di source Bun (T0).
-- **Junction dan antivirus/OneDrive**: gunakan path di bawah `%USERPROFILE%\.config`, bukan folder tersinkron.
+- **R-a Korelasi akun di sisi vendor** lewat `traceSessionId`; juga bisa bersinggungan dengan ToS multi-akun. Mitigasi: opt-in, peringatan saat enable, fresh-trace default aktif. Sesi paralel dari satu IP/device tetap terlihat oleh vendor; itu di luar kendali tool.
+- **R-b Server menolak resume lintas akun.** Risikonya rendah (tanpa runId lama). Fallback: mode "read-only share" (riwayat terlihat; resume dari akun lain membuat chat baru dengan konteks `chat-messages.json`).
+- **R-c Chat BYOK** tidak bisa lintas akun. `doctor` memberi peringatan.
+- **R-d Satu chat di-resume di dua sesi paralel** akan saling menimpa `run-state.json` (perilaku Freebuff sendiri). Mitigasi: peringatan + `--force` (D1).
+- **R-e Layout Freebuff berubah.** Bergantung hanya pada `projects/` sebagai dir opaque dan nama folder chat; `doctor` mendeteksi.
+- **R-f Junction + OneDrive/antivirus.** Store tetap di `%USERPROFILE%\.config`.
+- **R-h Endpoint saldo internal/tak terdokumentasi** dan bisa berubah. Mitigasi: parser toleran, `n/a` alih-alih crash, fallback `--source usage`, `doctor` melaporkan bentuk respons tak dikenal.
+- **R-i GET session ternyata punya efek samping** di server (misal tercatat sebagai heartbeat atau aktivitas). Mitigasi: tanpa header instance/heartbeat; M6 memverifikasi; bila ada efek, `list` default ke cache saja (`credits.in_list=false`) dan dicatat di Decision log.
+- **R-j Korelasi akun lewat polling saldo** dari satu IP. Mitigasi: TTL cache, tanpa polling di latar, opt-out `credits.in_list=false`, disebut di README.
+- **R-k Pool harian dibagi per device**, jadi angka per akun bisa menyesatkan. Mitigasi: tampilkan `daily.note` dari server apa adanya.
+- **R-g Test/tooling menyentuh data asli** (sudah terjadi). Mitigasi: Fase R, sandbox guard, backup otomatis.
 
 ## Acceptance criteria
 
-- [ ] Binary Go membaca `accounts.json` hasil Rust v0.2.0 tanpa migrasi, dan Rust masih bisa membaca file hasil Go (rollback aman).
-- [ ] Semua perintah Rust ada dengan output teks/JSON setara (golden test).
-- [ ] Berjalan di Windows (termasuk resolusi `freebuff.exe`), Linux, macOS; keychain sesuai hasil T0.
-- [ ] `history enable` pada data nyata: jumlah chat sesudah = jumlah ID unik sebelum (49 di mesin ini), tanpa kehilangan data, dengan backup tersedia.
-- [ ] Chat yang dibuat di akun A muncul di `/history` akun B; `--continue <id>` berhasil (atau fallback terdokumentasi bila server menolak).
-- [ ] Tidak ada file kredensial atau `device-key.json` yang tersentuh oleh paket `history` (lint + test).
-- [ ] Dua akun bisa berjalan paralel lewat `freebuff-auth run -a A` dan `run -a B` tanpa mengubah akun aktif atau dir live; uji manual di T16 dengan dua terminal, satu prompt per akun.
-- [ ] `history disable` mengembalikan profil ke dir mandiri, checksum chat sama.
-- [ ] `make verify` hijau di CI 3 OS.
-
-## Verification plan
-
-```shell
-make verify
-make verify-full    # wajib: menyentuh kredensial, registry, filesystem link
-```
-
-Pemeriksaan tambahan:
-
-- Uji manual T16 dengan `FREEBUFF_AUTH_HOME` sementara dan salinan dua profil asli: enable, buat chat di A, `switch B`, `freebuff-auth run -- --continue <id>`, kirim 1 prompt, lalu cek tidak ada error dan kredit tercatat di B.
-- Uji `freebuff` langsung (tanpa wrapper) setelah `switch` memakai riwayat bersama lewat link di dir live.
-- Uji interupsi `history enable` (kill di tengah) lalu jalankan ulang.
+- [ ] Fase R selesai; `make verify` gagal bila ada paket tanpa test atau path home asli.
+- [ ] `accounts.json` kompatibel dua arah dengan Rust v0.2.0 (J1, J10).
+- [ ] Semua perintah Rust ada dengan output setara (golden).
+- [ ] Windows, Linux, macOS (CI); `freebuff.exe` terdeteksi; keychain sesuai T0.
+- [ ] `run -a` paralel tanpa mengubah state global (J4, J5, M1).
+- [ ] `rename` bekerja di CLI dan picker, dengan collision ditolak (J3, M5).
+- [ ] Shared history: enable tanpa kehilangan chat (J6, J13); terlihat dan bisa di-resume lintas akun (J7–J9, M2, M3); disable mengembalikan data (J10); mode sync setara (J11).
+- [ ] Paket history tidak menyentuh kredensial (J12 + lint).
+- [ ] `list` menampilkan kolom Bucks per akun, toleran terhadap gagal/timeout/401, dengan `--no-credits` tanpa network; `credits` menampilkan detail (J14–J16, M6).
+- [ ] Request saldo hanya GET tanpa header sesi, dan token tidak pernah bocor (J16 + test header fakeapi).
+- [ ] `make verify-full` hijau di CI 3 OS, dengan output asli dilampirkan.
 
 ## Rollback
 
-- Biner: kembali ke Rust v0.2.0; `accounts.json` tetap v1, dan `config.json` diabaikan Rust.
-- History: `freebuff-auth history disable`, atau restore manual dari `backups/history-<ts>.tar.gz` ke tiap `profiles/<key>/projects` setelah menghapus link.
+- Biner: kembali ke Rust v0.2.0; `accounts.json` tetap v1, dan `config.json`/`run/`/`shared/` diabaikan Rust.
+- History: `history disable`, atau restore `backups/history-<ts>.tar.gz`.
+- Registry: `backup restore backups/registry-<ts>.json`.
+- Saldo: `config.json credits.in_list=false` mematikan network di `list`; `cache/credits.json` boleh dihapus kapan saja.
 
 ## Decision log
 
 | Date | Decision | Rationale |
 |---|---|---|
-| 2026-11-28 | Shared history via link dir `projects/`, fallback merge | Freebuff hanya membaca file lokal; link memberi sharing real-time tanpa daemon |
-| 2026-11-28 | Allowlist: hanya `projects/` + `message-history.json` | `device-key.json` berisi private key per-user; kredensial tidak boleh tercampur |
-| 2026-11-28 | Fitur opt-in, bukan default | Risiko korelasi akun di sisi vendor dan perilaku server yang belum terverifikasi |
-| 2026-11-28 | Skema `accounts.json` tetap v1, pengaturan baru di `config.json` | Rollback ke Rust tanpa migrasi |
-| 2026-11-28 | Nama binary `freebuff-auth`/`freebuff-switch` (bukan `frauth`) | Drop-in replacement |
-| 2026-11-28 | `run -a QUERY` tidak mengubah state global | Paralel multi-akun aman; `switch` tetap untuk mengganti akun default dan dir live |
-| 2026-11-28 | CLI split ke banyak file: app.go, command_spec.go, cmd_list.go, cmd_switch.go, cmd_alias.go, cmd_current_status.go, json_output.go | sesuai keputusan di plan |
-| 2026-11-28 | `internal/registry/helpers.go` untuk SnapshotOriginal/ValidateAlias/SetAlias/ClearAlias, `internal/registry/register.go` untuk register() | dipakai ulang setelah review, tidak ditulis ulang |
-| 2026-11-28 | Makefile target: build, vet, test, verify, verify-full, clean | verify-full = vet + test + build + smoke tests + doc checks |
+| 2026-11-28 | Shared history via link `projects/`, fallback merge | Freebuff hanya membaca file lokal |
+| 2026-11-28 | Allowlist `projects/` + `message-history.json` | `device-key.json` = private key per akun |
+| 2026-11-28 | Shared history opt-in, fresh-trace default aktif | Kurangi korelasi akun |
+| 2026-11-28 | `accounts.json` tetap v1; setting baru di `config.json` | Rollback ke Rust |
+| 2026-11-28 | Binary `freebuff-auth`/`freebuff-switch` | Drop-in |
+| 2026-11-28 | `run -a` tidak mengubah state global; sesi dilacak di `run/<pid>.json` | Paralel aman, `remove`/`disable` bisa menolak saat berjalan |
+| 2026-11-28 | Rename = alias; dir profil tidak dipindah | Item keychain di-key oleh path `credentials.json` |
+| 2026-11-28 | Sandbox guard + backup registry otomatis + larangan paket tanpa test | Insiden smoke test pada data asli |
+| 2026-11-28 | CLI dipecah: app.go, command_spec.go, cmd_*.go, json_output.go, picker.go | Implementasi T6 (dipertahankan) |
+| 2026-11-28 | `registry/helpers.go`, `registry/register.go` | Implementasi T5 (dipertahankan, perlu test) |
+| 2026-11-28 | Saldo dari `GET /api/v1/freebuff/session` (field `freebucks`), bukan `/api/v1/usage` | Itu yang dipakai client Freebuff untuk Freebucks; `/usage` = kredit Codebuff lama, jadi fallback saja |
+| 2026-11-28 | GET polos tanpa header heartbeat/instance/device | Heartbeat menghilangkan saldo; header sesi bisa terlihat sebagai aktivitas; device key tetap tidak disentuh |
+| 2026-11-28 | `list` fetch saldo default (paralel, timeout, cache TTL 60 dtk) dengan opt-out | Permintaan user: lihat bucks per akun di `list`; kegagalan tidak boleh memblok tabel |
+| 2026-11-28 | Picker hanya pakai cache saldo | Picker harus instan |
 
 ## Completion
 
-- Commit/tag: T1-T6 complete (bootstrap, registry review, CLI structure, all command implementations, build verification). Remaining tasks T2 (fsx/backup), T3 (tokenstore), T4 (freebuff read/run), T7 (picker/table), T8 (freebuff-switch picker), T9-T12 (shared history), T13 (harness), T14 (docs beyond ADR), T15 (release), T16 (manual test) are not started.
-- Verification result: `make verify-full` passes on 2026-11-28: `go vet ./...` green, `go test ./...` green (no test files), `go build ./...` green, both binaries (`freebuff-auth`, `freebuff-switch`) build and respond to all commands (list, add, login, import, switch, rotate, remove, alias, current, status, paths, run, usage, help) in both text and JSON mode. Smoke tests exercised real registry with 1 account and 4 removed accounts restored via prior state.
-- Residual risk: T16 manual test not run (requires copy of real profiles, not touched during development). Remaining shared-history tasks (T9-T12) not implemented. Tokenstore (T3) and freebuff ReadProfile/Run (T4) not implemented; current code uses existing profile files on disk but does not yet read/write keychain or run Freebuff with env setup. Picker (T7/T8) not implemented; switch currently routes to `cmdSwitch` with numeric query, not interactive picker.
+Diisi saat pindah ke `completed/`.
 
-## Acceptance criteria status
-
-- [x] Binary Go builds (`go build ./...`, `make build`) — both `freebuff-auth` and `freebuff-switch`
-- [x] `accounts.json` v1 readable (existing registry with 1 account + 4 removed)
-- [x] All Rust paritas commands implemented and dispatch correctly (list, add, login, import, switch/use, rotate, rm/remove, alias set/clear/list, current, status, path/paths, run, usage, help, --json, --no-color)
-- [x] `make verify` (vet + test) green
-- [x] `make verify-full` green (vet + test + build + smoke tests + doc checks)
-- [ ] Shared history feature (T9-T12) — not started
-- [ ] Token store keychain (T3) — not started
-- [ ] Freebuff ReadProfile/Run (T4) — not started
-- [ ] Picker/table (T7/T8) — not started
-- [ ] `history enable` on real data preserving 49 unique chat IDs — not run
-- [ ] Chat from A appears in B's `/history` and `--continue` works (or documented fallback) — not run
-- [ ] No credential/device-key touched by `history` package — N/A (history not implemented)
-- [ ] `history disable` restores checksums — N/A (history not implemented)
-- [ ] `make verify` green in CI 3 OS — not run (Windows only so far)
-
-## Decision log
+- Commit/tag:
+- Verification result:
+- Residual risk:

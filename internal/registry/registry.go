@@ -374,6 +374,8 @@ func verifyProfile(account Account) error {
 
 func (m *Manager) IsValid(a Account) bool { return verifyProfile(a) == nil }
 
+func VerifyProfile(a Account) error { return verifyProfile(a) }
+
 func readState(path string) (State, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -441,6 +443,14 @@ func (m *Manager) List() (State, error) {
 	return readState(m.RegistryPath())
 }
 
+func ReadState(path string) (State, error) {
+	return readState(path)
+}
+
+func WriteState(path string, st *State) error {
+	return writeState(path, st)
+}
+
 func (m *Manager) Edit(op func(*State) error) error {
 	if err := m.EnsureRoot(); err != nil {
 		return err
@@ -457,6 +467,9 @@ func (m *Manager) Edit(op func(*State) error) error {
 	}
 	if state.Version != 1 {
 		return fmt.Errorf("unsupported account registry version %d", state.Version)
+	}
+	if err := m.AutoBackup(); err != nil {
+		return fmt.Errorf("backup registry: %w", err)
 	}
 	m.migrateOriginal(&state)
 	if err := op(&state); err != nil {

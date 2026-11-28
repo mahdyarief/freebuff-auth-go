@@ -1,0 +1,377 @@
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+)
+
+func (a *App) cmdSwitch(mgr *registry.Manager) error {
+	query := ""
+	runFlag := false
+
+	for _, arg := range a.args[1:] {
+		switch arg {
+		case "--run":
+			runFlag = true
+		default:
+			if arg != "" {
+				query = arg
+			}
+		}
+	}
+
+	if runFlag && query == "" {
+		fmt.Fprintln(os.Stderr, "usage: freebuff-auth switch [--run] <query>")
+		return fmt.Errorf("switch requires a query when --run is given")
+	}
+
+	if query == "" {
+		return a.cmdSwitchInteractive(mgr, runFlag)
+	}
+
+	return a.cmdSwitchQuery(mgr, query, runFlag)
+}
+
+func (a *App) cmdSwitchInteractive(mgr *registry.Manager, runFlag bool) error {
+	state, err := mgr.List()
+	if err != nil {
+		return err
+	}
+
+	if len(state.Accounts) == 0 {
+		return fmt.Errorf("no accounts registered")
+	}
+
+	picker := newPicker(mgr, &state, a.jsonMode)
+	result, err := picker.Run()
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		return nil
+	}
+
+	acc := state.Accounts[result.Index]
+	return mgr.Edit(func(state *registry.State) error {
+		old := state.Active
+		state.Active = acc.Key
+		if old != acc.Key {
+			state.Previous = old
+		}
+
+		if err := mgr.SyncAccountToLive(acc); err != nil {
+			return fmt.Errorf("syncing to live: %w", err)
+		}
+
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"switched_to": acc,
+			})
+		}
+
+		fmt.Printf("Switched to %s (%s)\n", acc.Email, acc.UserID)
+		if runFlag {
+			fmt.Println("Not running freebuff (--run flag ignored in current build)")
+		}
+		return nil
+	})
+}
+
+func (a *App) cmdSwitchQuery(mgr *registry.Manager, query string, runFlag bool) error {
+	state, err := mgr.List()
+	if err != nil {
+		return err
+	}
+
+	idx, err := registry.ResolveIndex(&state, query)
+	if err != nil {
+		return err
+	}
+
+	acc := state.Accounts[idx]
+	return mgr.Edit(func(state *registry.State) error {
+		old := state.Active
+		state.Active = acc.Key
+		if old != acc.Key {
+			state.Previous = old
+		}
+
+		if err := mgr.SyncAccountToLive(acc); err != nil {
+			return fmt.Errorf("syncing to live: %w", err)
+		}
+
+		if a.jsonMode {
+			return a.jsonOutput(true, map[string]interface{}{
+				"switched_to": acc,
+			})
+		}
+
+		fmt.Printf("Switched to %s (%s)\n", acc.Email, acc.UserID)
+		if runFlag {
+			fmt.Println("Not running freebuff (--run flag ignored in current build)")
+		}
+		return nil
+	})
+}
+
+type picker struct {
+	mgr      *registry.Manager
+	state    *registry.State
+	jsonMode bool
+	prompt   string
+}
+
+func newPicker(mgr *registry.Manager, state *registry.State, jsonMode bool) *picker {
+	return &picker{
+		mgr:      mgr,
+		state:    state,
+		jsonMode: jsonMode,
+		prompt:   "Choice (number, r to rename, d to delete, q to quit): ",
+	}
+}
+
+func (p *picker) Run() (*PickerResult, error) {
+	for {
+		fmt.Println("Select an account to switch to:")
+		fmt.Println()
+		for i, acc := range p.state.Accounts {
+			marker := "  "
+			if acc.Key == p.state.Active {
+				marker = "> "
+			}
+			line := fmt.Sprintf("%s%d. %s <%s>", marker, i+1, acc.Email, acc.UserID)
+			if acc.Alias != "" {
+				line += fmt.Sprintf(" (alias: %s)", acc.Alias)
+			}
+			if acc.Key == p.state.Active {
+				line += " [active]"
+			}
+			fmt.Println(line)
+		}
+		fmt.Println()
+		fmt.Print(p.prompt)
+
+		scanner := bufio.NewScanner(os.Stdin)
+		if !scanner.Scan() {
+			return &PickerResult{Index: -1}, nil
+		}
+		input := strings.TrimSpace(scanner.Text())
+
+		switch {
+		case input == "" || input == "q" || input == "Q":
+			return &PickerResult{Index: -1}, nil
+		case strings.EqualFold(input, "r"):
+			return p.askRename()
+		case strings.EqualFold(input, "d"):
+			return p.askDelete()
+		default:
+			n, err := strconv.Atoi(input)
+			if err != nil || n < 1 || n > len(p.state.Accounts) {
+				fmt.Fprintf(os.Stderr, "invalid selection\n")
+				continue
+			}
+			return &PickerResult{Index: n - 1}, nil
+		}
+	}
+}
+
+func (p *picker) askRename() (*PickerResult, error) {
+	fmt.Println("Rename an account:")
+	fmt.Println()
+	for i, acc := range p.state.Accounts {
+		fmt.Printf("  %d. %s (%s)\n", i+1, acc.Email, acc.UserID)
+	}
+	fmt.Println()
+	fmt.Print("Choose account to rename (number, or q to quit): ")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		return &PickerResult{Index: -1}, nil
+	}
+	input := strings.TrimSpace(scanner.Text())
+	if input == "" || input == "q" || input == "Q" {
+		return &PickerResult{Index: -1}, nil
+	}
+	n, err := strconv.Atoi(input)
+	if err != nil || n < 1 || n > len(p.state.Accounts) {
+		fmt.Fprintf(os.Stderr, "invalid selection\n")
+		return nil, nil
+	}
+
+	acc := p.state.Accounts[n-1]
+	fmt.Printf("New name for %s (or leave empty to clear, q to cancel): ", acc.Email)
+	if !scanner.Scan() {
+		return &PickerResult{Index: -1}, nil
+	}
+	newName := strings.TrimSpace(scanner.Text())
+	if newName == "q" || newName == "Q" {
+		return &PickerResult{Index: -1}, nil
+	}
+
+	if newName == "" {
+		if err := p.mgr.Edit(func(state *registry.State) error {
+			idx, err := registry.ResolveIndex(state, acc.Key)
+			if err != nil {
+				return err
+			}
+			state.Accounts[idx].Alias = ""
+			if p.jsonMode {
+				return p.jsonOutput(true, map[string]interface{}{
+					"account": state.Accounts[idx],
+				})
+			}
+			fmt.Printf("Cleared alias for %s\n", acc.Email)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := registry.ValidateAlias(newName); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid alias: %v\n", err)
+			return nil, nil
+		}
+		if err := p.mgr.Edit(func(state *registry.State) error {
+			idx, err := registry.ResolveIndex(state, acc.Key)
+			if err != nil {
+				return err
+			}
+			if collision(state, idx, newName) {
+				return fmt.Errorf("alias collides with another account identifier")
+			}
+			state.Accounts[idx].Alias = newName
+			if p.jsonMode {
+				return p.jsonOutput(true, map[string]interface{}{
+					"account": state.Accounts[idx],
+				})
+			}
+			fmt.Printf("Set alias '%s' for %s\n", newName, acc.Email)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	return p.Run()
+}
+
+func (p *picker) askDelete() (*PickerResult, error) {
+	fmt.Println("Delete an account:")
+	fmt.Println()
+	for i, acc := range p.state.Accounts {
+		fmt.Printf("  %d. %s (%s)\n", i+1, acc.Email, acc.UserID)
+	}
+	fmt.Println()
+	fmt.Print("Choose account to delete (number, or q to quit): ")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		return &PickerResult{Index: -1}, nil
+	}
+	input := strings.TrimSpace(scanner.Text())
+	if input == "" || input == "q" || input == "Q" {
+		return &PickerResult{Index: -1}, nil
+	}
+	n, err := strconv.Atoi(input)
+	if err != nil || n < 1 || n > len(p.state.Accounts) {
+		fmt.Fprintf(os.Stderr, "invalid selection\n")
+		return nil, nil
+	}
+
+	acc := p.state.Accounts[n-1]
+	fmt.Printf("Delete %s (%s)? [y/N]: ", acc.Email, acc.UserID)
+	if !scanner.Scan() {
+		return &PickerResult{Index: -1}, nil
+	}
+	confirm := strings.TrimSpace(scanner.Text())
+	if confirm != "y" && confirm != "Y" {
+		fmt.Println("Cancelled.")
+		return p.Run()
+	}
+
+	if len(p.state.Accounts) == 1 {
+		fmt.Println("Cannot remove the only account.")
+		return p.Run()
+	}
+
+	if err := p.mgr.Edit(func(state *registry.State) error {
+		idx := -1
+		for i, a := range state.Accounts {
+			if a.Key == acc.Key {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("account not found")
+		}
+		if len(state.Accounts) == 1 {
+			return fmt.Errorf("cannot remove the only account")
+		}
+		if acc.Key == state.Active {
+			next := idx + 1
+			if next >= len(state.Accounts) {
+				next = idx - 1
+			}
+			state.Active = state.Accounts[next].Key
+		}
+		state.Accounts = append(state.Accounts[:idx], state.Accounts[idx+1:]...)
+		if p.jsonMode {
+			return p.jsonOutput(true, map[string]interface{}{
+				"removed": acc,
+			})
+		}
+		fmt.Printf("Removed account %s (%s)\n", acc.Email, acc.UserID)
+		return nil
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "remove failed: %v\n", err)
+		return nil, err
+	}
+
+	return p.Run()
+}
+
+func (p *picker) jsonOutput(ok bool, v interface{}) error {
+	return jsonOutputInternal(ok, v)
+}
+
+func jsonOutputInternal(ok bool, v interface{}) error {
+	result := map[string]interface{}{
+		"ok": ok,
+	}
+	if ok {
+		result["data"] = v
+	} else {
+		result["error"] = v
+	}
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	return nil
+}
+
+func IsUsageOrNoAccountsError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err.Error() == "no accounts registered" || err.Error() == "unknown command" {
+		return true
+	}
+	return false
+}
+
+func collision(state *registry.State, skip int, alias string) bool {
+	for i, a := range state.Accounts {
+		if i == skip {
+			continue
+		}
+		if strings.EqualFold(a.Alias, alias) || strings.EqualFold(a.Email, alias) || a.UserID == alias || a.Key == alias {
+			return true
+		}
+	}
+	return false
+}

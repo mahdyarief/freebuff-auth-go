@@ -1,0 +1,414 @@
+// Package fakefreebuff implements a stand-in for the official Freebuff CLI so
+// integration tests can exercise freebuff-auth without the real binary.
+//
+// Behaviour (see docs/exec-plans, "Fake Freebuff"):
+//
+//	login              write $FREEBUFF_CONFIG_DIR/credentials.json for FAKE_USER_ID
+//	(no args)          create a new chat under projects/<project>/chats/<chatId>/
+//	--continue [id]    resume a chat (by id, or newest mtime); exit 3 if none
+//	always             write $FAKE_REPORT_DIR/<pid>.json and honour FAKE_EXIT
+package fakefreebuff
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ExitNoChat is the exit code used by `--continue` when no chat matches.
+const ExitNoChat = 3
+
+// maxHistorySize mirrors Freebuff's MAX_HISTORY_SIZE for message-history.json.
+const maxHistorySize = 1000
+
+// chatFiles are the five files a Freebuff chat directory holds.
+var chatFiles = []string{
+	"run-state.json",
+	"chat-messages.json",
+	"chat-meta.json",
+	"chat-title.txt",
+	"log.jsonl",
+}
+
+// Config mirrors the environment knobs the fake reads.
+type Config struct {
+	// ConfigDir is FREEBUFF_CONFIG_DIR, the profile the CLI was launched with.
+	ConfigDir string
+	// ReportDir is FAKE_REPORT_DIR where per-process reports are written.
+	ReportDir string
+	// UserID and Email are the identity `login` registers.
+	UserID string
+	Email  string
+	// Sleep is how long a chat invocation lingers (FAKE_SLEEP_MS).
+	Sleep time.Duration
+	// ExitCode overrides the process exit code when non-zero (FAKE_EXIT).
+	ExitCode int
+}
+
+// ConfigFromEnv builds a Config from the current process environment.
+func ConfigFromEnv() Config {
+	cfg := Config{
+		ConfigDir: os.Getenv("FREEBUFF_CONFIG_DIR"),
+		ReportDir: os.Getenv("FAKE_REPORT_DIR"),
+		UserID:    envOr("FAKE_USER_ID", "user-1"),
+		Email:     envOr("FAKE_EMAIL", "user-1@example.test"),
+	}
+	if ms, err := strconv.Atoi(os.Getenv("FAKE_SLEEP_MS")); err == nil && ms > 0 {
+		cfg.Sleep = time.Duration(ms) * time.Millisecond
+	}
+	if code, err := strconv.Atoi(os.Getenv("FAKE_EXIT")); err == nil {
+		cfg.ExitCode = code
+	}
+	return cfg
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// Report is what the fake records for every invocation.
+type Report struct {
+	PID       int      `json:"pid"`
+	ConfigDir string   `json:"config_dir"`
+	UserID    string   `json:"user_id"`
+	Args      []string `json:"args"`
+	ExitCode  int      `json:"exit_code"`
+}
+
+// Main runs the fake CLI and returns the process exit code.
+func Main(args []string, cfg Config, stdout, stderr io.Writer) int {
+	code := dispatch(args, cfg, stdout, stderr)
+	if cfg.ExitCode != 0 {
+		code = cfg.ExitCode
+	}
+	if err := writeReport(cfg, args, code); err != nil {
+		fmt.Fprintf(stderr, "fakefreebuff: writing report: %v\n", err)
+	}
+	return code
+}
+
+func dispatch(args []string, cfg Config, stdout, stderr io.Writer) int {
+	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
+		fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
+		return 1
+	}
+	switch {
+	case len(args) > 0 && args[0] == "login":
+		if err := login(cfg); err != nil {
+			fmt.Fprintf(stderr, "fakefreebuff: login: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Logged in as %s\n", cfg.Email)
+		return 0
+	case len(args) > 0 && args[0] == "--continue":
+		id := ""
+		if len(args) > 1 {
+			id = args[1]
+		}
+		traceID, err := continueChat(cfg, id, args)
+		if err != nil {
+			fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
+			return ExitNoChat
+		}
+		fmt.Fprintf(stdout, "traceSessionId=%s\n", traceID)
+		return 0
+	default:
+		if _, err := newChat(cfg, args); err != nil {
+			fmt.Fprintf(stderr, "fakefreebuff: %v\n", err)
+			return 1
+		}
+		if cfg.Sleep > 0 {
+			time.Sleep(cfg.Sleep)
+		}
+		return 0
+	}
+}
+
+// login writes credentials.json for the configured identity.
+func login(cfg Config) error {
+	creds := map[string]any{
+		"default": map[string]any{
+			"id":              cfg.UserID,
+			"user_id":         cfg.UserID,
+			"email":           cfg.Email,
+			"fingerprintId":   "fp-" + cfg.UserID,
+			"fingerprintHash": "fph-" + cfg.UserID,
+			"authToken":       "fake-token-" + cfg.UserID,
+			"tokenStore":      "file",
+		},
+	}
+	return writeJSON(filepath.Join(cfg.ConfigDir, "credentials.json"), creds, 0o600)
+}
+
+// newChat creates a chat directory with the five standard files.
+func newChat(cfg Config, args []string) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	project := filepath.Base(cwd)
+	chatID := chatID(time.Now())
+	dir := filepath.Join(cfg.ConfigDir, "projects", project, "chats", chatID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+
+	traceID := newUUID()
+	runState := map[string]any{
+		"sessionState":   "idle",
+		"output":         []string{},
+		"traceSessionId": traceID,
+	}
+	if err := writeJSON(filepath.Join(dir, "run-state.json"), runState, 0o600); err != nil {
+		return "", err
+	}
+	prompt := strings.Join(args, " ")
+	if prompt == "" {
+		prompt = "hello"
+	}
+	messages := []Message{{Role: "user", Content: prompt}}
+	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
+		return "", err
+	}
+	meta := map[string]any{
+		"chatId":    chatID,
+		"title":     truncate(prompt, 60),
+		"createdAt": time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := writeJSON(filepath.Join(dir, "chat-meta.json"), meta, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "chat-title.txt"), []byte(truncate(prompt, 60)+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	logLine := map[string]any{
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+		"level":  "info",
+		"userId": cfg.UserID,
+		"event":  "chat-created",
+		"chatId": chatID,
+	}
+	if err := appendJSONLine(filepath.Join(dir, "log.jsonl"), logLine); err != nil {
+		return "", err
+	}
+	if err := appendHistory(cfg.ConfigDir, chatID); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// Message is one entry of chat-messages.json.
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// continueChat resumes an existing chat, appending a message, and returns the
+// traceSessionId it read from run-state.json (empty when the field is absent).
+func continueChat(cfg Config, id string, args []string) (string, error) {
+	dir, err := findChat(cfg.ConfigDir, id)
+	if err != nil {
+		return "", err
+	}
+
+	var runState struct {
+		TraceSessionID string `json:"traceSessionId"`
+	}
+	if err := readJSON(filepath.Join(dir, "run-state.json"), &runState); err != nil {
+		return "", err
+	}
+
+	var messages []Message
+	if err := readJSON(filepath.Join(dir, "chat-messages.json"), &messages); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	prompt := strings.Join(args, " ")
+	if prompt == "" {
+		prompt = "continued"
+	}
+	messages = append(messages, Message{Role: "user", Content: prompt})
+	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
+		return "", err
+	}
+	if cfg.Sleep > 0 {
+		time.Sleep(cfg.Sleep)
+	}
+	return runState.TraceSessionID, nil
+}
+
+// findChat resolves a chat directory by id, or the most recently modified chat
+// when id is empty (matching Freebuff's getMostRecentChatDir).
+func findChat(configDir, id string) (string, error) {
+	matches, err := filepath.Glob(filepath.Join(configDir, "projects", "*", "chats", "*"))
+	if err != nil {
+		return "", err
+	}
+	type candidate struct {
+		dir string
+		mod time.Time
+	}
+	var found []candidate
+	for _, dir := range matches {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if id != "" && filepath.Base(dir) != id {
+			continue
+		}
+		mod := chatModTime(dir)
+		found = append(found, candidate{dir: dir, mod: mod})
+	}
+	if len(found) == 0 {
+		if id == "" {
+			return "", fmt.Errorf("no chat found")
+		}
+		return "", fmt.Errorf("chat %q not found", id)
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
+	return found[0].dir, nil
+}
+
+func chatModTime(dir string) time.Time {
+	var newest time.Time
+	for _, name := range []string{"run-state.json", "chat-messages.json"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	return newest
+}
+
+// appendHistory records chatID in message-history.json, keeping the cap.
+func appendHistory(configDir, chatID string) error {
+	path := filepath.Join(configDir, "message-history.json")
+	var entries []string
+	if err := readJSON(path, &entries); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	entries = append(entries, chatID)
+	if len(entries) > maxHistorySize {
+		entries = entries[len(entries)-maxHistorySize:]
+	}
+	return writeJSON(path, entries, 0o600)
+}
+
+func writeReport(cfg Config, args []string, code int) error {
+	if cfg.ReportDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(cfg.ReportDir, 0o700); err != nil {
+		return err
+	}
+	report := Report{
+		PID:       os.Getpid(),
+		ConfigDir: cfg.ConfigDir,
+		UserID:    userIDFromCredentials(cfg.ConfigDir),
+		Args:      args,
+		ExitCode:  code,
+	}
+	path := filepath.Join(cfg.ReportDir, strconv.Itoa(os.Getpid())+".json")
+	return writeJSON(path, report, 0o600)
+}
+
+// userIDFromCredentials reads the user id the profile currently holds, so tests
+// can prove which account a run actually used.
+func userIDFromCredentials(configDir string) string {
+	var root struct {
+		Default struct {
+			ID     string `json:"id"`
+			UserID string `json:"user_id"`
+		} `json:"default"`
+	}
+	if err := readJSON(filepath.Join(configDir, "credentials.json"), &root); err != nil {
+		return ""
+	}
+	if root.Default.ID != "" {
+		return root.Default.ID
+	}
+	return root.Default.UserID
+}
+
+func chatID(t time.Time) string {
+	return strings.ReplaceAll(t.UTC().Format("2006-01-02T15:04:05.000Z"), ":", "-")
+}
+
+// newUUID returns a random RFC 4122 v4 UUID string.
+func newUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+func writeJSON(path string, v any, perm os.FileMode) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, perm); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+func readJSON(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func appendJSONLine(path string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	return nil
+}
