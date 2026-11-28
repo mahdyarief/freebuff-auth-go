@@ -108,10 +108,7 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 		return fmt.Errorf("finding freebuff: %w", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "Running freebuff as %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
-	fmt.Fprintf(os.Stderr, "  Binary: %s\n", binaryPath)
-	fmt.Fprintf(os.Stderr, "  Config: %s\n", acc.ConfigDir)
-	fmt.Fprintf(os.Stderr, "  Args: %v\n", freebuffArgs)
+	printRunBanner(*acc, binaryPath, freebuffArgs)
 
 	runErr := freebuff.Run(acc.ConfigDir, freebuffArgs)
 

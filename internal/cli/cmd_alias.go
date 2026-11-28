@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 )
@@ -51,7 +52,7 @@ func (a *App) cmdAliasSet(mgr *registry.Manager) error {
 			})
 		}
 
-		fmt.Printf("Set alias '%s' for %s\n", alias, state.Accounts[idx].Email)
+		ui.Out.Success("Renamed %s to %s", registry.Sanitize(state.Accounts[idx].Email), ui.Out.AccentBold(alias))
 		return nil
 	})
 }
@@ -77,7 +78,7 @@ func (a *App) cmdAliasClear(mgr *registry.Manager) error {
 			})
 		}
 
-		fmt.Printf("Cleared alias for %s\n", state.Accounts[idx].Email)
+		ui.Out.Success("Cleared the name of %s", registry.Sanitize(state.Accounts[idx].Email))
 		return nil
 	})
 }
@@ -92,12 +93,12 @@ func (a *App) cmdAliasList(mgr *registry.Manager) error {
 	for _, acc := range state.Accounts {
 		if acc.Alias != "" {
 			hasAliases = true
-			fmt.Printf("%d. %s -> %s\n", AccountNumber(&state, acc.Key), acc.Email, acc.Alias)
+			ui.Out.Printf("  %s  %s  %s %s\n", ui.Out.Dim(fmt.Sprint(AccountNumber(&state, acc.Key))), ui.Out.AccentBold(acc.Alias), ui.Out.Dim(ui.SymArrow), registry.Sanitize(acc.Email))
 		}
 	}
 
 	if !hasAliases {
-		fmt.Println("No aliases set.")
+		ui.Out.Printf("  %s\n", ui.Out.Dim("No names set. Add one with: freebuff-auth rename <query> <name>"))
 	}
 
 	return nil

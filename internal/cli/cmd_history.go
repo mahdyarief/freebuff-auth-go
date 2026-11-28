@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,15 +68,25 @@ func (a *App) historyStatus(mgr *registry.Manager, profiles []history.Profile) e
 		})
 	}
 
-	fmt.Printf("Mode: %s\n", st.Mode)
-	fmt.Printf("Shared chats: %d in %d projects\n", st.SharedChats, st.SharedProjects)
-	fmt.Printf("Linked profiles: %d of %d\n", st.LinkedProfiles, len(profiles))
-	fmt.Printf("Known owners: %d\n", st.Owners)
+	s := ui.Out
+	mode := s.Dim("off " + ui.SymDot + " each account keeps its own chats")
+	if st.Mode != config.HistoryOff {
+		mode = s.Green(string(st.Mode)) + s.Dim(" "+ui.SymDot+" one history for every account")
+	}
+	s.Title("Shared history", "")
+	s.KV(
+		[2]string{"Mode", mode},
+		[2]string{"Chats", fmt.Sprintf("%d in %s", st.SharedChats, plural(st.SharedProjects, "project", "projects"))},
+		[2]string{"Profiles", fmt.Sprintf("%d of %d linked", st.LinkedProfiles, len(profiles))},
+		[2]string{"Owners", fmt.Sprintf("%d known", st.Owners)},
+	)
 	if st.PendingMigr {
-		fmt.Printf("Pending migration: %s\n", layout.Migration())
+		s.Warn("A migration did not finish: %s", layout.Migration())
+		s.Hints([2]string{"freebuff-auth history doctor --fix", "finish or roll it back"})
 	}
 	if st.Mode == config.HistoryOff {
-		fmt.Println("Shared history is off. Enable with: freebuff-auth history enable")
+		s.Println()
+		s.Hints([2]string{"freebuff-auth history enable --yes", "share /history and --continue across accounts"})
 	}
 	return nil
 }
@@ -136,10 +147,12 @@ func (a *App) historyEnable(mgr *registry.Manager, state *registry.State, profil
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"history": st})
 	}
-	fmt.Printf("Shared history enabled (%s mode).\n", st.Mode)
-	fmt.Printf("  Shared chats: %d\n", st.SharedChats)
-	fmt.Printf("  Linked profiles: %d\n", st.LinkedProfiles)
-	fmt.Println("Note: chats are shared across accounts; fresh traces are used when resuming another account's chat.")
+	ui.Out.Success("Shared history is on %s", ui.Out.Dim("("+string(st.Mode)+" mode)"))
+	ui.Out.KV(
+		[2]string{"Chats", fmt.Sprint(st.SharedChats)},
+		[2]string{"Profiles", fmt.Sprintf("%d linked", st.LinkedProfiles)},
+	)
+	ui.Out.Printf("  %s\n", ui.Out.Dim("Resuming another account's chat starts a fresh trace. Undo with: freebuff-auth history disable --yes"))
 	return nil
 }
 
@@ -172,7 +185,7 @@ func (a *App) historyDisable(mgr *registry.Manager, state *registry.State, profi
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"history": map[string]string{"mode": config.HistoryOff}})
 	}
-	fmt.Println("Shared history disabled; each profile has its own copy again.")
+	ui.Out.Success("Shared history is off %s", ui.Out.Dim("(every profile has its own full copy again)"))
 	return nil
 }
 
@@ -197,7 +210,7 @@ func (a *App) historySync(mgr *registry.Manager, profiles []history.Profile) err
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"synced_profiles": merged})
 	}
-	fmt.Printf("Synced %d profile(s) into the shared store.\n", merged)
+	ui.Out.Success("Synced %s into the shared store", plural(merged, "profile", "profiles"))
 	return nil
 }
 
@@ -224,19 +237,19 @@ func (a *App) historyDoctor(mgr *registry.Manager, profiles []history.Profile, a
 		})
 	}
 	if len(problems) == 0 {
-		fmt.Println("Shared history looks healthy.")
+		ui.Out.Success("Shared history looks healthy")
 		return nil
 	}
 	for _, p := range problems {
-		status := "problem"
+		mark := ui.Out.Red(ui.SymFail)
 		if fix && p.Fixable {
-			status = "fixed"
+			mark = ui.Out.Green(ui.SymOK + " fixed")
 		}
-		fmt.Printf("[%s] %s: %s", status, p.Kind, p.Path)
+		detail := ""
 		if p.Detail != "" {
-			fmt.Printf(" (%s)", p.Detail)
+			detail = ui.Out.Dim(" (" + p.Detail + ")")
 		}
-		fmt.Println()
+		ui.Out.Printf("  %s %s  %s%s\n", mark, ui.Out.Bold(string(p.Kind)), p.Path, detail)
 	}
 	return nil
 }
@@ -271,6 +284,6 @@ func (a *App) historyExport(mgr *registry.Manager, args []string) error {
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"exported": n, "to": dst})
 	}
-	fmt.Printf("Exported %d chat(s) to %s (log.jsonl excluded).\n", n, dst)
+	ui.Out.Success("Exported %s to %s %s", plural(n, "chat", "chats"), ui.Out.Bold(dst), ui.Out.Dim("(log.jsonl left out)"))
 	return nil
 }

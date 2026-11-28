@@ -1,52 +1,302 @@
 # freebuff-auth-go
 
-Go rewrite of [freebuff-auth](https://github.com/deactivated0/freebuff-auth): a multi-account manager for the official Freebuff CLI.
+freebuff-auth using Go: a multi-account manager for the official Freebuff CLI.
 
-Unofficial community project. Not affiliated with or endorsed by Freebuff/Codebuff.
+Keep several Freebuff accounts on one machine, run them side by side in
+different terminals, see every account's Freebucks at a glance, and (if you
+want) share one chat history between them.
+
+```text
+$ freebuff-auth list
+freebuff-auth  3 accounts · history per account
+
+     #  NAME      EMAIL              BUCKS  SESSION  ADDED
+  ●  1  work      alice@example.com     42  running  2026-11-28
+     2  personal  bob@example.com        0           2026-11-28
+     3  —         carol@example.org  !auth           2026-11-28
+
+  ● active   Bucks = Freebucks you can spend now   * cached
+
+  › freebuff-auth run -a <name>  run any account, in parallel
+  › freebuff-switch              pick and switch interactively
+```
+
+> Unofficial community project. Not affiliated with or endorsed by Freebuff/Codebuff.
+
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Everyday use](#everyday-use)
+- [Command reference](#command-reference)
+- [Configuration](#configuration)
+- [Scripting: JSON and exit codes](#scripting-json-and-exit-codes)
+- [Where your data lives](#where-your-data-lives)
+- [Shared history and privacy](#shared-history-and-privacy)
+- [Freebucks balance](#freebucks-balance)
+- [Migrating from the Rust version](#migrating-from-the-rust-version)
+- [Troubleshooting](#troubleshooting)
+- [Uninstall](#uninstall)
+- [Development](#development)
 
 ## Features
 
-- **Several accounts, one device.** Register profiles with `login`, `add` or `import` and switch between them with `switch`/`rotate`.
-- **Parallel runs.** `freebuff-auth run -a <account>` runs an account without touching global state, so two terminals can use two accounts at once.
-- **Rename.** `freebuff-auth rename <account> <name>` gives a profile a friendly name (alias); the profile folder itself is never renamed.
-- **Shared chat history (opt-in).** `history enable` makes `/history` and `--continue` see the same chats from every account.
-- **Freebucks balance.** `credits` shows the full balance; `list` shows a Bucks column.
+- **Several accounts, one machine.** Each account lives in its own isolated
+  Freebuff profile. Add them with `login`, `add` or `import`.
+- **Parallel runs.** `freebuff-auth run -a <account>` starts Freebuff as that
+  account without changing any global state, so two terminals can use two
+  accounts at the same time.
+- **Fast switching.** `freebuff-switch` opens an arrow-key picker; `switch`,
+  `rotate` and `run` do the same from scripts.
+- **Friendly names.** `rename <account> <name>` sets a display name. Profile
+  folders are never renamed, so the OS keychain keeps working.
+- **Freebucks at a glance.** `list` shows a Bucks column and `credits` shows the
+  daily pool, wallet and monthly bonus per account.
+- **Shared chat history (opt-in).** `history enable` makes `/history` and
+  `--continue` see the same chats from every account.
+- **Safe by default.** A registry backup is taken before every change, tokens
+  are never printed, logged or cached, and `--json` output is stable for scripts.
+
+## Install
+
+You need the official Freebuff CLI (`freebuff`) on your `PATH`
+(`npm install -g freebuff`).
+
+**npm** (Windows, macOS, Linux; x64 and arm64):
+
+```bash
+npm install -g freebuff-auth
+freebuff-auth --version
+```
+
+This installs two commands, `freebuff-auth` and `freebuff-switch`. The prebuilt
+Go binary comes from a per-platform package (`freebuff-auth-<os>-<arch>`) that
+npm picks automatically. There is no install script, so `--ignore-scripts` works.
+Do not use `--omit=optional`, because that skips the binary.
+
+**Try it without installing:** `npx freebuff-auth list`
+
+**Prebuilt binaries:** download the archive for your platform from
+[GitHub Releases](https://github.com/mahdyarief/freebuff-auth-go/releases), check
+it against `checksums.txt`, and put both binaries on your `PATH`.
+
+**From source (Go 1.24+):**
+
+```bash
+go install github.com/mahdyarief/freebuff-auth-go/cmd/freebuff-auth@latest
+go install github.com/mahdyarief/freebuff-auth-go/cmd/freebuff-switch@latest
+```
 
 ## Quick start
 
 ```bash
-make build        # build both binaries into bin/
-make verify       # vet + run every test
-go vet ./... && go test ./...
+freebuff-auth login --alias work       # log in account #1 in its own profile
+freebuff-auth login --alias personal   # log in account #2
+freebuff-auth list                     # accounts, Bucks, running sessions
+freebuff-auth run -a work              # Freebuff as "work" in this terminal
+freebuff-auth run -a personal          # …and as "personal" in another one
 ```
 
-`make verify-full` runs the smoke tests inside a sandbox; it never touches your real data.
+Already logged in with plain `freebuff`? Register that profile as-is with
+`freebuff-auth add --alias main`.
 
-## Commands
+`freebuff-auth usage` prints this walkthrough in the terminal.
 
-| Command | Purpose |
+## Everyday use
+
+### Pick an account
+
+```text
+$ freebuff-switch
+Switch account  3 accounts
+
+    #  NAME      EMAIL              BUCKS  STATUS
+  › 1  work      alice@example.com     42  ● active
+    2  personal  bob@example.com        0
+    3  —         carol@example.org  !auth
+
+  ↑↓ move · enter select · r rename · d remove · c refresh bucks · q quit
+```
+
+| Key | Action |
 |---|---|
-| `list [--active] [--no-credits] [--refresh]` | Table of accounts with running-session and Bucks columns |
-| `add [dir] [--alias N]` | Register a profile directory (defaults to the live dir) |
-| `login [--alias N]` | Register the live profile after `freebuff login` |
-| `import DIR [--alias N]` | Copy and register an existing profile |
-| `switch [Q] [--run] [--no-activate] [-- ARGS]` | Activate an account; without Q it is an interactive picker |
-| `rotate [--run]` | Round-robin to the next account |
-| `run [-a Q] [--force] [-- ARGS]` | Run Freebuff; `-a` leaves global state untouched |
-| `sessions` | Freebuff processes launched by freebuff-auth |
-| `rename Q NAME`, `rename Q --clear` | Set or clear the display name |
-| `remove Q --yes [--force]` | Forget an account (profile kept; refused while running) |
-| `credits [Q\|--all] [--refresh] [--cached]` | Freebucks detail |
-| `history status\|enable\|disable\|sync\|doctor\|export` | Shared chat history |
-| `backup list`, `backup restore FILE` | Registry backups |
-| `current`, `status`, `paths`, `usage`, `help` | Information |
+| `↑` `↓` (or `k` `j`), `1`–`9` | Move the cursor |
+| `Enter` | Make the account active (add `--run` to start Freebuff right away) |
+| `r` | Rename the account under the cursor |
+| `d` | Remove it from freebuff-auth (asks first; the profile folder is kept) |
+| `c` | Refresh its Freebucks balance |
+| `q`, `Esc`, `Ctrl+C` | Quit without changing anything |
 
-Global flags: `--json` (envelope `{ok,data}` / `{ok:false,error}`) and `--no-color`.
+When stdin or stdout is not a terminal (or `FREEBUFF_AUTH_PICKER=line` is set),
+the picker falls back to a numbered prompt. The picker never makes a network
+request on its own: Bucks come from the local cache until you press `c`.
+
+### Check Freebucks
+
+```text
+$ freebuff-auth credits --all
+work  alice@example.com
+  Spendable   42 Freebucks
+  Daily pool  ███████░░░░░░░░░  42 of 100 left
+  Resets      in 5h 12m (07:00)
+  Streak      +5 today
+  Wallet      0  monthly bonus 10
+
+carol@example.org
+  ✗ The server rejected this account's token (401/403).
+  › freebuff-auth login  log this account in again (the old entry can then be removed)
+```
+
+### Run several accounts at once
+
+`run -a <account>` points Freebuff at that account's profile through
+`FREEBUFF_CONFIG_DIR` and leaves the active account alone. `sessions` lists what
+is running, and `remove` refuses to forget an account that still has a session
+unless you pass `--force`.
+
+```bash
+freebuff-auth run -a work -- --continue   # arguments after -- go to freebuff
+freebuff-auth sessions
+```
+
+Plain `run` (no `-a`) uses the active account. `switch` and `rotate` change the
+active account and also sync it into the live Freebuff dir, so plain `freebuff`
+follows along.
+
+## Command reference
+
+`<query>` is an account number (`2`), alias (`work`), email or user id. Every
+command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
+
+**Accounts**
+
+| Command | What it does |
+|---|---|
+| `list` (`ls`) `[--active] [--no-credits] [--refresh]` | Accounts with Bucks and running sessions |
+| `login [--alias NAME]` | Run `freebuff login` in a fresh, isolated profile and register it |
+| `add [DIR] [--alias NAME]` | Register an existing profile (default: the live Freebuff dir) |
+| `import DIR [--alias NAME]` | Copy a profile into freebuff-auth and register the copy |
+| `rename <query> NAME`, `rename <query> --clear` | Set or clear the display name |
+| `remove` (`rm`) `<query> --yes [--force]` | Forget an account; its files are kept |
+
+**Switch and run**
+
+| Command | What it does |
+|---|---|
+| `switch` (`use`) `[<query>] [--run] [--no-activate] [-- ARGS]` | Make an account active; without a query, open the picker |
+| `rotate [--run]` | Activate the next account in the list |
+| `run [-a <query>] [--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
+| `sessions` | Freebuff processes started by freebuff-auth |
+| `freebuff-switch [<query>] [--run] [--no-activate]` | Shortcut for `freebuff-auth switch` |
+
+**Freebucks and shared history**
+
+| Command | What it does |
+|---|---|
+| `credits [<query>\|--all] [--refresh] [--cached]` | Daily pool, wallet and monthly bonus |
+| `history status` | Mode, shared chats, linked profiles |
+| `history enable --yes`, `history disable --yes` | Turn shared history on or off |
+| `history sync` | Merge every profile's chats into the shared store |
+| `history doctor [--fix]` | Find (and repair) broken links or half-finished migrations |
+| `history export DIR` | Copy the shared chats out, without `log.jsonl` |
+
+**Maintenance**
+
+| Command | What it does |
+|---|---|
+| `current`, `status`, `paths <query>` | The active account; all accounts plus sessions; where files live |
+| `doctor` | Check the binary, registry, profiles, history and the balance API |
+| `backup list`, `backup restore FILE` | Registry backups (one is taken before every change) |
+| `clean` | Prune old backups, keeping the newest five of each kind |
+| `alias set\|clear\|list` | Low-level alias commands (`rename` is the friendly form) |
+| `usage`, `help [<command>]`, `version` (`--version`, `-V`) | Walkthrough, help, version |
+
+**Global options:** `--json` (machine-readable output), `--no-color`, `-h`/`--help`.
+
+## Configuration
+
+Settings live in `~/.config/freebuff-auth/config.json`. Every key is optional:
+
+```json
+{
+  "history": { "mode": "off", "fresh_trace": true },
+  "credits": { "in_list": true, "ttl_seconds": 60 }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `history.mode` | `off` | `off`, `link` (one shared folder, linked into each profile) or `sync` (copies kept in step). Set it with `history enable/disable`. |
+| `history.fresh_trace` | `true` | Strip `traceSessionId` from another account's chat before a run |
+| `credits.in_list` | `true` | Show the Bucks column in `list` (set `false` to never fetch from `list`) |
+| `credits.ttl_seconds` | `60` | How long a cached balance counts as fresh |
+
+**Environment variables**
+
+| Variable | Meaning |
+|---|---|
+| `FREEBUFF_AUTH_HOME` | freebuff-auth's own directory (default `~/.config/freebuff-auth`) |
+| `FREEBUFF_CONFIG_DIR` | The live Freebuff profile (default `~/.config/manicode`) |
+| `FREEBUFF_BIN` | Path to the `freebuff` binary (default: found on `PATH`) |
+| `FREEBUFF_AUTH_API_URL` | Base URL for the balance API (default `https://codebuff.com`; `NEXT_PUBLIC_CODEBUFF_APP_URL` is also honoured) |
+| `FREEBUFF_AUTH_PICKER=line` | Always use the numbered picker |
+| `NO_COLOR`, `FORCE_COLOR` | Turn colour off, or force it on when output is piped |
+
+Colour is also off when output is not a terminal, when `TERM=dumb`, and with
+`--json` or `--no-color`.
+
+## Scripting: JSON and exit codes
+
+With `--json`, a command prints one object: the result on stdout, or an error
+envelope on stderr (with a non-zero exit code). Key order is not significant.
+
+```bash
+$ freebuff-auth --json current
+{"data":{"account":{"key":"…","email":"alice@example.com","alias":"work",…}},"ok":true}
+
+$ freebuff-auth --json switch nobody          # stderr, exit 3
+{"error":{"code":"not_found","message":"no account matches: nobody"},"ok":false}
+```
+
+`error.code` is one of `usage`, `not_found`, `no_active`, `conflict`,
+`network`, `refused` or `error`.
+
+Human-readable text may change between versions; the JSON shape and exit codes
+will not change within a major version.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | General error |
+| `2` | Usage error (unknown command or bad flag) |
+| `3` | Not found (no such account, no active account) |
+| `4` | Conflict (for example, the new name is already used by another account) |
+| `5` | Network error (balance API unreachable) |
+| `6` | Refused (a destructive command without `--yes`, or a running session without `--force`) |
+
+## Where your data lives
+
+```text
+~/.config/freebuff-auth/          (FREEBUFF_AUTH_HOME)
+├── accounts.json                 registry: accounts, active, previous (schema v1)
+├── config.json                   settings above
+├── profiles/<id>/                one Freebuff profile per account
+├── shared/                       shared chats, only when history is enabled
+├── cache/credits.json            cached balances (never tokens)
+├── run/<pid>.json                running sessions
+└── backups/                      registry/credentials/history backups
+~/.config/manicode/               the live Freebuff profile (FREEBUFF_CONFIG_DIR)
+```
+
+Login tokens stay where Freebuff puts them: in the OS keychain, keyed by the
+profile's `credentials.json` path. freebuff-auth reads them only to ask for a
+balance; it never refreshes, copies, prints or logs them.
 
 ## Shared history and privacy
 
 `history enable` moves every profile's `projects/` into
-`~/.config/freebuff-auth/shared/` and replaces each with a link (symlink, or a
+`~/.config/freebuff-auth/shared/` and replaces each with a link (a symlink, or a
 junction on Windows), then merges `message-history.json` (capped at 1000
 entries). Only those two things are shared: `credentials.json`,
 `device-key.json`, `settings.json` and `analytics-id.json` stay per account.
@@ -63,30 +313,73 @@ the only file that carries a user id.
 ## Freebucks balance
 
 The balance comes from `GET /api/v1/freebuff/session` (`freebucks` field), the
-same internal endpoint the Freebuff client uses. Only a plain GET is sent, with
-no heartbeat, instance or device-signature headers. Tokens are read-only: never
-refreshed, printed, logged or cached. Values are cached for 60 s in
-`cache/credits.json` (no tokens) and shown as `42`, `42*` (cached), `—`, `!auth`
-or `∞`.
+same endpoint the Freebuff client uses. Only a plain GET is sent, with no
+heartbeat, instance or device-signature headers. Values are cached for 60 s in
+`cache/credits.json` and shown as:
+
+| Shown | Meaning |
+|---|---|
+| `42` | Freebucks you can spend now |
+| `42*` | Last known value; the server could not be reached |
+| `0` | Nothing left in the daily pool or wallet |
+| `!auth` | The server rejected the token: log the account in again |
+| `∞` | Quota exempt |
+| `—` | Not fetched yet, or no balance in the response |
 
 Each `list` makes one request per account from your IP, which is a possible
-correlation signal; that is why `--no-credits` and `config.json
-{"credits":{"in_list":false}}` exist. The daily pool can be shared per device;
-the server's note is printed as-is. See [ADR 0005](docs/adr/0005-freebucks-balance.md).
+correlation signal; that is why `--no-credits` and `"credits": {"in_list": false}`
+exist. The daily pool can be shared per device; the server's note is printed
+as-is. See [ADR 0005](docs/adr/0005-freebucks-balance.md).
 
 ## Migrating from the Rust version
 
 `accounts.json` keeps schema v1, so the registry stays compatible in both
-directions; new settings live in `config.json`. Point the Go binary at the same
-`~/.config/freebuff-auth` and your accounts are already there. Profile folders are
-never renamed, because the keychain item is keyed by the absolute
+directions; new settings live in `config.json`. The Go binary reads the same
+`~/.config/freebuff-auth`, so your accounts are already there. Profile folders
+are never renamed, because the keychain item is keyed by the absolute
 `credentials.json` path.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `freebuff binary not found` | `npm install -g freebuff`, or point `FREEBUFF_BIN` at it |
+| Bucks shows `!auth` | The token expired or was revoked. Run `freebuff-auth login` for that account, then `remove` the old entry |
+| Bucks shows `—` or `42*` | The API was unreachable. `freebuff-auth credits --refresh`, or check `doctor` |
+| `remove` is refused | The account has a running session. Stop it, or pass `--force` |
+| `/history` looks wrong after enabling sharing | `freebuff-auth history doctor --fix` |
+| Something went wrong with the registry | `freebuff-auth backup list`, then `backup restore <file>` |
+| Strange characters instead of colours | Use `--no-color` or set `NO_COLOR=1` |
+
+`freebuff-auth doctor` checks everything at once.
+
+## Uninstall
+
+```bash
+freebuff-auth history disable --yes   # only if shared history is on: gives each profile its own copy back
+npm uninstall -g freebuff-auth
+```
+
+Your accounts stay in `~/.config/freebuff-auth`; delete that folder only if you
+no longer need those profiles. The live Freebuff profile (`~/.config/manicode`)
+is never removed.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for the build, test and safety rules, and
-[docs/internals](docs/internals/README.md) for the module map. Design decisions
-are recorded in [docs/adr](docs/adr).
+```bash
+make build        # build both binaries into bin/
+make verify       # vet + every test, inside the sandbox
+make verify-full  # + harness, e2e, cross-OS vet, smoke, docs (never touches your real data)
+```
+
+Every test and smoke run goes through `scripts/sandbox.sh`, which points
+`HOME`, `FREEBUFF_AUTH_HOME`, `FREEBUFF_CONFIG_DIR` and `FREEBUFF_BIN` at a
+throwaway directory and the balance API at loopback.
+
+See [docs/RELEASING.md](docs/RELEASING.md) for how releases reach GitHub and npm,
+[AGENTS.md](AGENTS.md) for the build, test and safety rules,
+[docs/internals](docs/internals/README.md) for the module map, and
+[docs/adr](docs/adr) for design decisions.
 
 ## License
 

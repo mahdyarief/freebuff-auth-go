@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 	"os"
 	"path/filepath"
 
@@ -41,12 +42,12 @@ func (a *App) cmdBackupListPlain(mgr *registry.Manager) error {
 		return err
 	}
 	if len(backups) == 0 {
-		fmt.Fprintln(os.Stdout, "No backups found.")
+		ui.Out.Printf("  %s\n", ui.Out.Dim("No backups yet. One is taken automatically before every registry change."))
 		return nil
 	}
-	fmt.Fprintln(os.Stdout, "Backups:")
+	ui.Out.Printf("%s  %s\n", ui.Out.Bold("Registry backups"), ui.Out.Dim("restore with: freebuff-auth backup restore <file>"))
 	for _, b := range backups {
-		fmt.Fprintf(os.Stdout, "  %s\n", filepath.Base(b))
+		ui.Out.Printf("  %s %s\n", ui.Out.Dim(ui.SymDot), filepath.Base(b))
 	}
 	return nil
 }
@@ -70,6 +71,6 @@ func (a *App) cmdBackupRestore(mgr *registry.Manager, path string) error {
 	if err := mgr.RestoreBackup(path); err != nil {
 		return fmt.Errorf("restore backup: %w", err)
 	}
-	fmt.Fprintf(os.Stdout, "Restored from %s\n", filepath.Base(path))
+	ui.Out.Success("Restored the registry from %s", ui.Out.Bold(filepath.Base(path)))
 	return nil
 }

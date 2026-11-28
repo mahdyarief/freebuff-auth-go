@@ -1,22 +1,19 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/cli"
 )
 
-// Run mirrors freebuff-auth but defaults to the interactive picker when no
-// query is given; `--no-activate` picks an account and runs it without
-// switching the active one.
-func Run(args []string) error {
-	return cli.Run(args)
-}
-
+// freebuff-switch is the account picker: `freebuff-switch [<query>] [--run]
+// [--no-activate]` is `freebuff-auth switch ...`. Without a query it shows the
+// interactive picker; `--no-activate` runs the chosen account without changing
+// the active one.
 func main() {
-	if err := Run(os.Args[1:]); err != nil {
-		fmt.Fprintf(os.Stderr, "[ERROR] %v\n", err)
+	args := cli.SwitchArgs(os.Args[1:])
+	if err := cli.Run(args); err != nil {
+		cli.PrintError(err, args)
 		os.Exit(cli.ExitCodeFor(err))
 	}
 }

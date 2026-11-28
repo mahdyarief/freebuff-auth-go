@@ -33,14 +33,17 @@ func TestPickerRows_ShowActiveRunningAndBucks(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 rows, got %d", len(lines))
 	}
-	if !strings.Contains(lines[0], "kantor") || !strings.Contains(lines[0], "[active]") {
+	if !strings.Contains(lines[0], "kantor") || !strings.Contains(lines[0], "active") {
 		t.Fatalf("row 0 missing alias/active: %q", lines[0])
 	}
-	if strings.Contains(lines[0], "[running]") {
+	if strings.Contains(lines[0], "running") {
 		t.Fatalf("row 0 should not be running: %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "[running]") || !strings.Contains(lines[1], "Bucks: 42") {
+	if !strings.Contains(lines[1], "running") || !strings.Contains(lines[1], " 42 ") {
 		t.Fatalf("row 1 missing running/bucks: %q", lines[1])
+	}
+	if strings.Contains(strings.Join(lines, ""), "\x1b[") {
+		t.Fatal("rows() must be plain text")
 	}
 }
 
@@ -63,7 +66,7 @@ func TestPicker_ReadsRunningSessionsFromStore(t *testing.T) {
 	if !p.running["key-a"] {
 		t.Fatalf("expected key-a to be marked running, got %v", p.running)
 	}
-	if lines := p.rows(); !strings.Contains(lines[0], "[running]") {
+	if lines := p.rows(); !strings.Contains(lines[0], "running") {
 		t.Fatalf("row should show running: %q", lines[0])
 	}
 }

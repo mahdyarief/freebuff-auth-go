@@ -2,37 +2,33 @@
 
 ## Project Overview
 
-Go rewrite of freebuff-auth: a multi-account manager for the official Freebuff CLI, with opt-in shared chat history across accounts.
+freebuff-auth using Go: a multi-account manager for the official Freebuff CLI, with opt-in shared chat history across accounts.
 
 ## Build & Test
 
 ```bash
-make build   # build both binaries
-make vet     # go vet ./...
-make test    # run tests (none yet)
-make verify # vet + test
-make verify-full  # vet + test + build + smoke tests
-make clean  # remove bin/
+make build        # build both binaries
+make vet          # go vet ./...
+make test         # go test ./... inside scripts/sandbox.sh
+make verify       # vet + test + every non-cmd package has tests
+make e2e          # end-to-end scenarios (fake Freebuff + fake API), sandboxed
+make smoke        # read-only smoke tests of the built binaries, sandboxed
+make verify-full  # verify + harness + e2e + cross-vet + smoke + docs
+make clean        # remove bin/
 ```
 
-### Quick check
+### Safety rule (2026-11-28 incident)
+
+Never run `bin/freebuff-auth`, `bin/freebuff-switch` or `go test` outside
+`scripts/sandbox.sh` (or `scripts/sandbox.ps1` on PowerShell). The sandbox points
+`HOME`, `USERPROFILE`, `TMP`, `FREEBUFF_AUTH_HOME`, `FREEBUFF_CONFIG_DIR`, `FREEBUFF_BIN`
+and the API URL at a throwaway dir, and the binary exits 70 if any of them escape it.
+Never add a Makefile recipe that runs the binary outside the sandbox, and never add
+state-changing commands (`switch`, `rotate`, `remove`, `login`, `add`, `import`,
+`rename`, `history enable`) to `_smoke-internal`.
 
 ```bash
-go vet ./... && go test ./...
-```
-
-Or use the Makefile target:
-
-```bash
-make verify
-```
-
-### Verify-full
-
-Runs vet, test, build, and smoke tests against the real registry. Useful before committing:
-
-```bash
-make verify-full
+scripts/sandbox.sh ./bin/freebuff-auth list --no-credits   # ad-hoc, safe
 ```
 
 ## Architecture

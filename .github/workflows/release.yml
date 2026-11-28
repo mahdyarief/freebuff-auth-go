@@ -1,0 +1,106 @@
+name: Release
+
+# Push a tag like v0.1.0 (or v0.1.0-rc.1 for a prerelease on npm "next"):
+#   git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
+# Needs repository secret NPM_TOKEN (npm automation/granular token with publish
+# rights for freebuff-auth and freebuff-auth-*). See docs/RELEASING.md.
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: go vet
+        run: go vet ./...
+      - name: go test (sandboxed)
+        shell: bash
+        run: scripts/sandbox.sh go test -count=1 ./...
+      - name: npm packaging tests
+        run: node --test npm/test/npm.test.mjs
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # GitHub release + assets
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Resolve version
+        id: v
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "tag $tag is not vMAJOR.MINOR.PATCH[-pre]" >&2; exit 1
+          fi
+          prerelease=false
+          case "$version" in *-*) prerelease=true ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - name: Build binaries, archives, checksums
+        run: scripts/release-build.sh "${{ steps.v.outputs.tag }}"
+
+      - name: Build npm packages
+        run: node npm/scripts/build-npm.mjs --version "${{ steps.v.outputs.version }}"
+
+      - name: Smoke-test the npm install (linux-x64, sandboxed)
+        run: scripts/sandbox.sh npm/scripts/smoke.sh "${{ steps.v.outputs.version }}"
+
+      - name: GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          assets=(dist/*.tar.gz dist/*.zip dist/checksums.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            flags=(--title "$tag" --generate-notes --verify-tag)
+            [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flags+=(--prerelease)
+            gh release create "$tag" "${assets[@]}" "${flags[@]}"
+          fi
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PROVENANCE: '1'
+        run: npm/scripts/publish.sh "${{ steps.v.outputs.version }}"

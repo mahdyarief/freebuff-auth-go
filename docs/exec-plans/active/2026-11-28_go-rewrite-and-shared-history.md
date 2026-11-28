@@ -327,7 +327,7 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 
 - ☑ **T13 Harness:** `internal/harness` — lint arsitektur (`history`/`credits` ↛ `registry`/`tokenstore`), secret scan (pola kredensial nyata; fixture `fake-*` lolos), docs check, larangan path home asli di `_test.go`. `TestRepositoryPassesHarness` menjalankan semuanya atas repo, plus `make harness`.
 - ☑ **T14 Docs:** README ditulis ulang (migrasi dari Rust, run paralel, shared history + catatan privasi korelasi, rename, saldo + catatan privasi, daftar perintah), ADR-0001/0002/0003/0004/0005 lengkap, `docs/internals/README.md` ada.
-- ☐ **T15 Release:** GoReleaser, 6 target, checksum (butuh izin user).
+- ◐ **T15 Release:** siap tapi belum dirilis. `scripts/release-build.sh` (6 target, CGO off, `-trimpath`, ldflags Version/Commit/Date, tar.gz/zip, `checksums.txt`), `version`/`--version`/`-V`, npm: `freebuff-auth` + 6 paket `freebuff-auth-<os>-<arch>` (optionalDependencies, tanpa postinstall), `.github/workflows/release.yml` (tag `v*` → test 3 OS → GitHub Release → npm `--provenance`), `make release-check` hijau lokal termasuk `npm publish --dry-run`. Sisa: user membuat secret `NPM_TOKEN`, push, dan tag (butuh izin user). Lihat `docs/RELEASING.md`.
 - ☐ **T16 Uji manual nyata** (M1–M6) di salinan profil (butuh izin user).
 
 ## Verifikasi
@@ -410,6 +410,11 @@ Kondisi 2026-11-28: terdaftar 1 akun; ada 8 dir profil untuk 5 user unik (bebera
 | 2026-11-28 | GET polos tanpa header heartbeat/instance/device | Heartbeat menghilangkan saldo; header sesi bisa terlihat sebagai aktivitas; device key tetap tidak disentuh |
 | 2026-11-28 | `list` fetch saldo default (paralel, timeout, cache TTL 60 dtk) dengan opt-out | Permintaan user: lihat bucks per akun di `list`; kegagalan tidak boleh memblok tabel |
 | 2026-11-28 | Picker hanya pakai cache saldo | Picker harus instan |
+| 2026-11-28 | `verify-full` = verify + harness + e2e + cross-vet + smoke + docs; semua target yang menjalankan binary/test lewat `scripts/sandbox.sh` (TMP juga di dalam sandbox); smoke hanya perintah read-only | Makefile lama masih menjalankan `switch`/`rotate`/`remove --yes` di luar sandbox setelah blok sandbox |
+| 2026-11-28 | `current` tanpa akun aktif = error exit 3 (`no_active`), JSON `{ok:false,error:{code,message}}` | Paritas Rust (`manager.selected()?`); versi Go sempat exit 0 dengan error JSON bersarang |
+| 2026-11-28 | Rilis tanpa GoReleaser: `scripts/release-build.sh` + `gh release` | Bisa diuji lokal tanpa tool tambahan; 6 target statis tanpa cgo sudah cukup |
+| 2026-11-28 | npm: paket utama + paket per-platform via `optionalDependencies` (pola esbuild), tanpa postinstall | Jalan dengan `--ignore-scripts`, tidak ada download saat instal, versi terkunci sama persis |
+| 2026-11-28 | Nama npm `freebuff-auth` dan `freebuff-auth-<os>-<arch>` (tanpa scope) | Semua kosong per 2026-11-28; scope `@mahdyarief` butuh akun/org npm dengan nama itu |
 
 ## Completion
 

@@ -1,143 +1,120 @@
-.PHONY: build test clean vet verify verify-full harness e2e
+# Every target that runs bin/freebuff-auth or bin/freebuff-switch MUST go through
+# scripts/sandbox.sh. Never add a recipe line that runs the binary outside it:
+# that is how the 2026-11-28 incident wiped the real accounts.json.
 
-build:
-	go build -o bin/freebuff-auth ./cmd/freebuff-auth
-	go build -o bin/freebuff-switch ./cmd/freebuff-switch
+GO      ?= go
+PKG     := github.com/mahdyarief/freebuff-auth-go
+SANDBOX := scripts/sandbox.sh
 
- vet:
-	go vet ./...
-
-test:
-	go test ./...
-
-harness:
-	go test -run TestRepositoryPassesHarness -v ./internal/harness
-
-e2e:
-	go test -count=1 -v ./e2e
-
-test-ci: vet test
-	@echo "=== CI tests passed ==="
-
-verify: vet test
-	@echo "=== Verifying every non-cmd package has tests ==="
-	@missing=$$(go list -f '{{if ne .Name "main"}}{{if not .TestGoFiles}}{{.ImportPath}}{{end}}{{end}}' ./... | grep -v ^github.com/mahdyarief/freebuff-auth-go/cmd/); \
-	if [ -n "$$missing" ]; then \
-		echo "FAIL: packages without _test.go found:"; \
-		echo "$$missing"; \
-		exit 1; \
-	fi
-
-verify-full:
-	@echo "=== verify-full dijalankan di sandbox ==="
-	@scripts/sandbox.sh $(MAKE) _verify-full-internal
-	@echo "=== Documentation ==="
-	@test -f docs/adr/0001-rewrite-go.md && echo "PASS: ADR 0001" || echo "FAIL: ADR 0001"
-	@test -f docs/adr/0002-token-store.md && echo "PASS: ADR 0002" || echo "FAIL: ADR 0002"
-	@test -f docs/adr/0003-shared-history.md && echo "PASS: ADR 0003" || echo "FAIL: ADR 0003"
-	@test -f docs/internals/README.md && echo "PASS: internals README" || echo "FAIL: internals README"
-	@test -f README.md && echo "PASS: README" || echo "FAIL: README"
-	@test -f AGENTS.md && echo "PASS: AGENTS.md" || echo "FAIL: AGENTS.md"
-	@echo "PASS: handoff file removed (handled)"
-	@echo ""
-	@echo "=== JSON mode smoke tests ==="
-	@./bin/freebuff-auth --json list 2>/dev/null | grep -q '"accounts"' && echo "PASS: list --json" || echo "FAIL: list --json"
-	@./bin/freebuff-auth --json status 2>/dev/null | grep -q '"accounts"' && echo "PASS: status --json" || echo "FAIL: status --json"
-	@./bin/freebuff-auth --json current 2>/dev/null | grep -q '"account"' && echo "PASS: current --json" || echo "FAIL: current --json"
-	@./bin/freebuff-auth --json paths 1 2>/dev/null | grep -q '"paths"' && echo "PASS: paths --json" || echo "FAIL: paths --json"
-	@echo ""
-	@echo "=== Non-JSON mode smoke tests ==="
-	@./bin/freebuff-auth list >/dev/null 2>&1 && echo "PASS: list" || echo "FAIL: list"
-	@./bin/freebuff-auth usage >/dev/null 2>&1 && echo "PASS: usage" || echo "FAIL: usage"
-	@./bin/freebuff-auth switch 1 >/dev/null 2>&1 && echo "PASS: switch 1" || echo "FAIL: switch 1"
-	@./bin/freebuff-auth rotate >/dev/null 2>&1 && echo "PASS: rotate" || echo "FAIL: rotate"
-	@./bin/freebuff-auth current >/dev/null 2>&1 && echo "PASS: current" || echo "FAIL: current"
-	@./bin/freebuff-auth status >/dev/null 2>&1 && echo "PASS: status" || echo "FAIL: status"
-	@./bin/freebuff-auth paths 1 >/dev/null 2>&1 && echo "PASS: paths 1" || echo "FAIL: paths 1"
-	@./bin/freebuff-auth alias list >/dev/null 2>&1 && echo "PASS: alias list" || echo "FAIL: alias list"
-	@./bin/freebuff-auth help >/dev/null 2>&1 && echo "PASS: help" || echo "FAIL: help"
-	@./bin/freebuff-auth add 2>&1 | grep -q 'usage' && echo "PASS: add(no-arg) prints usage" || echo "FAIL: add"
-	@./bin/freebuff-auth add /nonexistent 2>&1 | grep -q 'usage\|reading profile\|no valid' && echo "PASS: add(1-arg) prints err" || echo "FAIL: add"
-	@./bin/freebuff-auth login 2>&1 | grep -q 'Logged in\|usage\|reading live\|no valid' && echo "PASS: login (works or prints err)" || echo "FAIL: login"
-	@./bin/freebuff-auth import 2>&1 | grep -q 'usage\|reading profile\|no valid' && echo "PASS: import prints err (no arg)" || echo "FAIL: import"
-	@./bin/freebuff-auth remove 2>&1 | grep -q 'usage\|cannot remove\|no accounts' && echo "PASS: remove prints err (no arg)" || echo "FAIL: remove"
-	@./bin/freebuff-auth remove 1 --yes 2>&1 | grep -q 'Removed\|cannot remove\|no accounts\|usage' && echo "PASS: remove --yes (works or prints err)" || echo "FAIL: remove --yes"
-	@echo ""
-	@echo "=== freebuff-switch proxy tests ==="
-	@./bin/freebuff-switch list >/dev/null 2>&1 && echo "PASS: switch list" || echo "FAIL: switch list"
-	@./bin/freebuff-switch switch 1 >/dev/null 2>&1 && echo "PASS: switch switch 1" || echo "FAIL: switch switch 1"
-	@./bin/freebuff-switch rotate >/dev/null 2>&1 && echo "PASS: switch rotate" || echo "FAIL: switch rotate"
-	@echo ""
-	@echo "=== Binaries ==="
-	@ls -la bin/
-
-.PHONY: build test clean vet verify verify-full test-ci docs help _verify-full-internal
-
-_verify-full-internal: vet test build
-	@echo "=== Documentation ==="
-	@test -f docs/adr/0001-rewrite-go.md && echo "PASS: ADR 0001" || echo "FAIL: ADR 0001"
-	@test -f docs/adr/0002-token-store.md && echo "PASS: ADR 0002" || echo "FAIL: ADR 0002"
-	@test -f docs/adr/0003-shared-history.md && echo "PASS: ADR 0003" || echo "FAIL: ADR 0003"
-	@test -f docs/internals/README.md && echo "PASS: internals README" || echo "FAIL: internals README"
-	@test -f README.md && echo "PASS: README" || echo "FAIL: README"
-	@test -f AGENTS.md && echo "PASS: AGENTS.md" || echo "FAIL: AGENTS.md"
-	@echo "PASS: handoff file removed (handled)"
-	@echo ""
-	@echo "=== Safe smoke tests (no state change, in sandbox) ==="
-	@./bin/freebuff-auth --json list 2>/dev/null | grep -q '"accounts"' && echo "PASS: list --json" || echo "FAIL: list --json"
-	@./bin/freebuff-auth --json status 2>/dev/null | grep -q '"accounts"' && echo "PASS: status --json" || echo "FAIL: status --json"
-	@./bin/freebuff-auth --json current 2>/dev/null | grep -q '"account"' && echo "PASS: current --json" || echo "FAIL: current --json"
-	@./bin/freebuff-auth --json paths 1 2>/dev/null | grep -q '"paths"' && echo "PASS: paths --json" || echo "FAIL: paths --json"
-	@echo ""
-	@echo "=== Non-JSON mode smoke tests ==="
-	@./bin/freebuff-auth list >/dev/null 2>&1 && echo "PASS: list" || echo "FAIL: list"
-	@./bin/freebuff-auth usage >/dev/null 2>&1 && echo "PASS: usage" || echo "FAIL: usage"
-	@./bin/freebuff-auth switch 1 2>&1 | grep -q 'no accounts' && echo "PASS: switch rejects no accounts" || echo "FAIL: switch"
-	@./bin/freebuff-auth rotate 2>&1 | grep -q 'no accounts' && echo "PASS: rotate rejects no accounts" || echo "FAIL: rotate"
-	@./bin/freebuff-auth current 2>&1 | grep -q 'no accounts' && echo "PASS: current rejects no accounts" || echo "FAIL: current"
-	@./bin/freebuff-auth status 2>&1 | grep -q 'no accounts' && echo "PASS: status rejects no accounts" || echo "FAIL: status"
-	@./bin/freebuff-auth paths 1 2>&1 | grep -q 'no accounts' && echo "PASS: paths rejects no accounts" || echo "FAIL: paths"
-	@./bin/freebuff-auth alias list 2>&1 | grep -q 'no accounts' && echo "PASS: alias list rejects no accounts" || echo "FAIL: alias list"
-	@./bin/freebuff-auth help >/dev/null 2>&1 && echo "PASS: help" || echo "FAIL: help"
-	@./bin/freebuff-auth add 2>&1 | grep -q 'usage' && echo "PASS: add(no-arg) prints usage" || echo "FAIL: add"
-	@./bin/freebuff-auth add /nonexistent 2>&1 | grep -q 'usage\|reading profile\|no valid' && echo "PASS: add(1-arg) prints err" || echo "FAIL: add"
-	@./bin/freebuff-auth login 2>&1 | grep -q 'usage\|no accounts' && echo "PASS: login rejects no accounts" || echo "FAIL: login"
-	@./bin/freebuff-auth import 2>&1 | grep -q 'usage\|no accounts' && echo "PASS: import rejects no accounts" || echo "FAIL: import"
-	@./bin/freebuff-auth remove 2>&1 | grep -q 'usage\|no accounts' && echo "PASS: remove rejects no accounts" || echo "FAIL: remove"
-	@./bin/freebuff-auth remove 1 --yes 2>&1 | grep -q 'no accounts\|usage' && echo "PASS: remove --yes rejects no accounts" || echo "FAIL: remove --yes"
-	@echo ""
-	@echo "=== freebuff-switch proxy tests ==="
-	@./bin/freebuff-switch list 2>&1 | grep -q 'no accounts' && echo "PASS: switch list rejects no accounts" || echo "FAIL: switch list"
-	@./bin/freebuff-switch switch 1 2>&1 | grep -q 'no accounts' && echo "PASS: switch switch rejects no accounts" || echo "FAIL: switch switch 1"
-	@./bin/freebuff-switch rotate 2>&1 | grep -q 'no accounts' && echo "PASS: switch rotate rejects no accounts" || echo "FAIL: switch rotate"
-	@echo ""
-	@echo "=== Binaries ==="
-	@ls -la bin/
+.PHONY: help build vet test harness e2e verify cross-vet smoke verify-full test-ci docs clean _smoke-internal \
+	dist npm-test npm-build npm-smoke npm-publish-dry-run release-check
 
 help:
-	@echo "Targets:"
-	@echo "  build       Build both binaries (freebuff-auth, freebuff-switch)"
-	@echo "  vet        go vet ./..."
-	@echo "  test       go test ./..."
-	@echo "  verify     vet + test"
-	@echo "  verify-full  vet + test + build + smoke tests + doc checks (uses real registry)"
-	@echo "  test-ci    vet + test (for CI)"
-	@echo "  docs       Check documentation files exist"
-	@echo "  clean      Remove bin/"
-	@echo "  help       Show this help"
-docs:
-	@echo "=== Documentation checklist ==="
-	@scripts/sandbox.sh $(MAKE) _docs-internal
+	@echo "Targets (none of them touch your real ~/.config, keychain or the Freebuff API):"
+	@echo "  build        Build bin/freebuff-auth and bin/freebuff-switch"
+	@echo "  vet          go vet ./..."
+	@echo "  test         go test ./... inside the sandbox (unit + integration + e2e)"
+	@echo "  harness      Architecture, secret and docs rules"
+	@echo "  e2e          End-to-end scenarios against the fake Freebuff and fake API"
+	@echo "  verify       vet + test + every non-cmd package has tests"
+	@echo "  cross-vet    go vet for linux, darwin and windows"
+	@echo "  smoke        Read-only smoke tests of the built binaries, inside the sandbox"
+	@echo "  verify-full  verify + harness + e2e + cross-vet + smoke + docs"
+	@echo "  docs         Check required documentation files exist"
+	@echo "  clean        Remove bin/, dist/ and npm/out/"
+	@echo ""
+	@echo "Release (nothing is published; see docs/RELEASING.md):"
+	@echo "  dist VERSION=v0.1.0           Cross-build 6 targets + archives + checksums into dist/"
+	@echo "  npm-test                      Unit tests for the npm launcher and package builder"
+	@echo "  npm-build VERSION=v0.1.0      Assemble npm packages into npm/out/"
+	@echo "  npm-smoke VERSION=v0.1.0      Install the packed packages in the sandbox and run them"
+	@echo "  npm-publish-dry-run VERSION=v0.1.0   npm publish --dry-run for all 7 packages"
+	@echo "  release-check VERSION=v0.1.0  verify-full + all of the above"
 
-.PHONY: _docs-internal
-_docs-internal:
-	@echo "=== Documentation checks (document existence only, no binary run) ==="
-	@test -f docs/adr/0001-rewrite-go.md && echo "PASS: ADR 0001 exists" || echo "FAIL: ADR 0001 (docs/adr/0001-rewrite-go.md)"
-	@test -f docs/adr/0002-token-store.md && echo "PASS: ADR 0002 exists" || echo "FAIL: ADR 0002 (docs/adr/0002-token-store.md)"
-	@test -f docs/adr/0003-shared-history.md && echo "PASS: ADR 0003 exists" || echo "FAIL: ADR 0003 (docs/adr/0003-shared-history.md)"
-	@test -f docs/internals/README.md && echo "PASS: internals README exists" || echo "FAIL: internals README (docs/internals/README.md)"
-	@test -f README.md && echo "PASS: README exists" || echo "FAIL: README"
-	@test -f AGENTS.md && echo "PASS: AGENTS.md exists" || echo "FAIL: AGENTS.md"
-	@echo "=== Documentation checks complete ==="
+build:
+	$(GO) build -o bin/freebuff-auth ./cmd/freebuff-auth
+	$(GO) build -o bin/freebuff-switch ./cmd/freebuff-switch
+
+vet:
+	$(GO) vet ./...
+
+test:
+	$(SANDBOX) $(GO) test ./...
+
+harness:
+	$(SANDBOX) $(GO) test -count=1 -run TestRepositoryPassesHarness -v ./internal/harness
+
+e2e:
+	$(SANDBOX) $(GO) test -count=1 -v ./e2e
+
+test-ci: verify
+
+verify: vet test
+	@echo "=== Every non-cmd package has tests ==="
+	@missing=$$($(GO) list -f '{{if ne .Name "main"}}{{if not .TestGoFiles}}{{.ImportPath}}{{end}}{{end}}' ./... | grep -v '^$(PKG)/cmd/' || true); \
+	if [ -n "$$missing" ]; then \
+		echo "FAIL: packages without _test.go:"; echo "$$missing"; exit 1; \
+	fi
+	@echo "PASS"
+
+cross-vet:
+	GOOS=linux   $(GO) vet ./...
+	GOOS=darwin  $(GO) vet ./...
+	GOOS=windows $(GO) vet ./...
+
+smoke: build
+	$(SANDBOX) $(MAKE) --no-print-directory _smoke-internal
+
+# Only reachable through `make smoke`; refuses to run outside the sandbox.
+# Read-only commands against an empty sandbox registry. Never add switch,
+# rotate, remove, login, add, import or rename here.
+_smoke-internal:
+	@if [ -z "$$FREEBUFF_AUTH_SANDBOX" ]; then echo "FAIL: _smoke-internal must run via $(SANDBOX)"; exit 70; fi
+	@echo "=== Smoke tests (sandbox $$FREEBUFF_AUTH_SANDBOX) ==="
+	@fail=0; \
+	check() { name="$$1"; shift; if "$$@" >/dev/null 2>&1; then echo "PASS: $$name"; else echo "FAIL: $$name"; fail=1; fi; }; \
+	check "help"                  ./bin/freebuff-auth help; \
+	check "list --no-credits"     ./bin/freebuff-auth list --no-credits; \
+	check "list --json"           sh -c './bin/freebuff-auth --json list --no-credits | grep -q "\"ok\""'; \
+	check "sessions --json"       sh -c './bin/freebuff-auth --json sessions | grep -q "\"ok\""'; \
+	check "history status"        ./bin/freebuff-auth history status; \
+	check "backup list"           ./bin/freebuff-auth backup list; \
+	check "current fails (empty)" sh -c '! ./bin/freebuff-auth current'; \
+	check "freebuff-switch help"  ./bin/freebuff-switch help; \
+	exit $$fail
+
+verify-full: verify harness e2e cross-vet smoke docs
+	@echo "=== verify-full: all green ==="
+
+docs:
+	@fail=0; for f in README.md AGENTS.md docs/internals/README.md \
+		docs/adr/0001-rewrite-go.md docs/adr/0002-token-store.md docs/adr/0003-shared-history.md \
+		docs/adr/0004-parallel-run-model.md docs/adr/0005-freebucks-balance.md; do \
+		if [ -f "$$f" ]; then echo "PASS: $$f"; else echo "FAIL: $$f missing"; fail=1; fi; \
+	done; exit $$fail
+
+VERSION ?=
+
+_need-version:
+	@if [ -z "$(VERSION)" ]; then echo "set VERSION, e.g. make $(MAKECMDGOALS) VERSION=v0.1.0"; exit 2; fi
+
+dist: _need-version
+	scripts/release-build.sh $(VERSION)
+
+npm-test:
+	node --test npm/test/npm.test.mjs
+
+npm-build: _need-version
+	node npm/scripts/build-npm.mjs --version $(VERSION)
+
+npm-smoke: _need-version
+	$(SANDBOX) npm/scripts/smoke.sh $(VERSION)
+
+npm-publish-dry-run: _need-version
+	DRY_RUN=1 npm/scripts/publish.sh $(VERSION)
+
+release-check: _need-version verify-full dist npm-test npm-build npm-smoke npm-publish-dry-run
+	@echo "=== release-check $(VERSION): ready to tag (nothing was published) ==="
+
 clean:
-	rm -rf bin/
+	rm -rf bin/ dist/ npm/out/

@@ -7,6 +7,7 @@ import (
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/sandbox"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 // Run is the CLI entry point
@@ -32,9 +33,26 @@ func Run(args []string) error {
 		}
 	}
 	app.args = clean
+	ui.Init(app.noColor || app.jsonMode)
 
 	if len(app.args) == 0 {
 		app.usage()
+		return nil
+	}
+
+	// Answered before touching the registry: installers smoke-test with it.
+	if isVersionArg(app.args[0]) {
+		return app.cmdVersion()
+	}
+	if app.args[0] == "switch-help" {
+		return app.switchHelp()
+	}
+	if wantsHelp(app.args[1:]) {
+		c, ok := findCommand(app.args[0])
+		if !ok {
+			return fmt.Errorf("unknown command: %s", app.args[0])
+		}
+		app.printCommandHelp(ui.Out, c)
 		return nil
 	}
 
@@ -108,39 +126,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 	case "usage":
 		return a.cmdUsage(mgr)
 	case "help":
-		a.usage()
-		return nil
+		return a.cmdHelp()
 	default:
 		return fmt.Errorf("unknown command: %s", a.args[0])
 	}
-}
-
-func (a *App) usage() {
-	fmt.Fprintln(os.Stderr, `Usage: freebuff-auth <command> [options]
-
-Commands:
-  ls, list           List registered accounts
-  add                Add a new account
-  login              Login and add an account
-  import             Import an existing profile
-  switch, use        Switch to an account
-  rotate             Rotate to next account
-  rm, remove         Remove an account
-  rename             Rename an account (alias)
-  alias              Manage account aliases
-  current            Show current account
-  status             Show detailed status
-  path, paths        Show account directories
-  run                Run freebuff with current account
-  sessions           Show running freebuff-auth sessions
-  credits            Show Freebucks balance
-  history            Shared chat history (status/enable/disable/sync/doctor/export)
-  usage              Show usage information
-  help               Show this help
-
-Options:
-  --json             Output in JSON format
-  --no-color         Disable colored output
-
-Use "freebuff-auth <command> --help" for more information.`)
 }

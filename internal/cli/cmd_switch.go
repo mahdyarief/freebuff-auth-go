@@ -15,6 +15,7 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
 	"github.com/mahdyarief/freebuff-auth-go/internal/sandbox"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 // switchOptions is the parsed form of `switch [--run] [--no-activate] [Q] [-- ARGS]`.
@@ -101,7 +102,7 @@ func (a *App) cmdSwitch(mgr *registry.Manager) error {
 				"switched_to": acc,
 			})
 		}
-		fmt.Printf("Switched to %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
+		ui.Out.Success("Switched to %s", who(ui.Out, acc))
 	} else if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{
 			"selected": acc,
@@ -133,12 +134,13 @@ type picker struct {
 	mgr      *registry.Manager
 	state    *registry.State
 	jsonMode bool
-	prompt   string
 
-	// running and bucks are populated from local state/cache only, so opening
+	// running and credits are populated from local state/cache only, so opening
 	// the picker never performs a network request.
 	running map[string]bool
 	credits map[string]string
+
+	in *bufio.Scanner
 }
 
 func newPicker(mgr *registry.Manager, state *registry.State, jsonMode bool) *picker {
@@ -146,19 +148,31 @@ func newPicker(mgr *registry.Manager, state *registry.State, jsonMode bool) *pic
 		mgr:      mgr,
 		state:    state,
 		jsonMode: jsonMode,
-		prompt:   "Choice (number, r rename, d delete, c refresh balance, q quit): ",
 		running:  map[string]bool{},
 		credits:  map[string]string{},
+	}
+	p.reload()
+	return p
+}
+
+// reload re-reads accounts, running sessions and cached balances.
+func (p *picker) reload() {
+	if p.mgr != nil {
+		if state, err := p.mgr.List(); err == nil {
+			p.state = &state
+		}
 	}
 	if keys, err := runs.NewStore().RunningAccountKeys(); err == nil {
 		p.running = keys
 	}
 	p.loadCachedCredits()
-	return p
 }
 
 // loadCachedCredits fills the Bucks column from the on-disk cache only.
 func (p *picker) loadCachedCredits() {
+	if p.mgr == nil {
+		return
+	}
 	cache := credits.NewCache(p.mgr.Root)
 	cfg, err := config.Load(p.mgr.Root)
 	if err != nil {
@@ -167,240 +181,251 @@ func (p *picker) loadCachedCredits() {
 	ttl := time.Duration(cfg.CreditsTTLSeconds()) * time.Second
 	for _, acc := range p.state.Accounts {
 		entry, found, fresh := cache.Get(acc.Key, ttl)
-		if !found || entry.Snapshot == nil {
+		if !found || (entry.Snapshot == nil && entry.Status != credits.StatusAuth) {
 			continue
 		}
 		status := entry.Status
 		if status == "" {
 			status = credits.StatusOK
 		}
-		if !fresh {
+		if !fresh && status != credits.StatusAuth {
 			status = credits.StatusStale
 		}
 		p.credits[acc.Key] = credits.Format(entry.Snapshot, status)
 	}
 }
 
-// rows renders the table lines, including the running-session and Bucks
-// columns. It is pure so the layout can be tested without a terminal.
+// rows renders one plain line per account (no header, no colour). It is pure
+// so the layout can be tested without a terminal.
 func (p *picker) rows() []string {
-	lines := make([]string, 0, len(p.state.Accounts))
-	for i, acc := range p.state.Accounts {
-		marker := "  "
-		if acc.Key == p.state.Active {
-			marker = "> "
-		}
-		line := fmt.Sprintf("%s%d. %s <%s>", marker, i+1, runs.NameForAccount(acc), acc.UserID)
-		if acc.Key == p.state.Active {
-			line += " [active]"
-		}
-		if p.running[acc.Key] {
-			line += " [running]"
-		}
-		if b, ok := p.credits[acc.Key]; ok && b != "" {
-			line += fmt.Sprintf("  Bucks: %s", b)
-		}
-		lines = append(lines, line)
-	}
-	return lines
+	lines := p.tableLines(ui.Plain(nil), -1)
+	return lines[1:]
 }
 
+func (p *picker) scanner() *bufio.Scanner {
+	if p.in == nil {
+		p.in = bufio.NewScanner(os.Stdin)
+	}
+	return p.in
+}
+
+// prompt prints a question and reads one trimmed line ("" on EOF).
+func (p *picker) prompt(q string) (string, bool) {
+	ui.Out.Printf("%s %s ", ui.Out.Accent("?"), q)
+	sc := p.scanner()
+	if !sc.Scan() {
+		ui.Out.Println()
+		return "", false
+	}
+	return strings.TrimSpace(sc.Text()), true
+}
+
+func (p *picker) activeIndex() int {
+	for i, acc := range p.state.Accounts {
+		if acc.Key == p.state.Active {
+			return i
+		}
+	}
+	return 0
+}
+
+// Run shows the picker until an account is chosen (Index >= 0) or the user
+// quits (Index -1). Rename, remove and refresh return to the list.
 func (p *picker) Run() (*PickerResult, error) {
+	if interactive() {
+		return p.runInteractive()
+	}
+	return p.runLines()
+}
+
+func (p *picker) runInteractive() (*PickerResult, error) {
+	cursor := p.activeIndex()
 	for {
-		// Re-read state each pass so a rename or delete is reflected immediately.
-		if state, err := p.mgr.List(); err == nil {
-			p.state = &state
-			p.loadCachedCredits()
-		}
-
-		fmt.Println("Select an account to switch to:")
-		fmt.Println()
-		for _, line := range p.rows() {
-			fmt.Println(line)
-		}
-		fmt.Println()
-		fmt.Print(p.prompt)
-
-		scanner := bufio.NewScanner(os.Stdin)
-		if !scanner.Scan() {
+		p.reload()
+		if len(p.state.Accounts) == 0 {
 			return &PickerResult{Index: -1}, nil
 		}
-		input := strings.TrimSpace(scanner.Text())
+		act, idx, err := p.runTUI(cursor)
+		if err != nil {
+			// The terminal refused raw mode: fall back to numbered input.
+			return p.runLines()
+		}
+		cursor = idx
+		switch act {
+		case actSelect:
+			return &PickerResult{Index: idx}, nil
+		case actQuit:
+			return &PickerResult{Index: -1}, nil
+		case actRename:
+			p.renameAt(idx)
+		case actDelete:
+			p.deleteAt(idx)
+		case actRefresh:
+			p.refreshAt(idx)
+		}
+	}
+}
 
+func (p *picker) runLines() (*PickerResult, error) {
+	s := ui.Out
+	for {
+		p.reload()
+		s.Printf("%s  %s\n\n", s.AccentBold("Switch account"), s.Dim(plural(len(p.state.Accounts), "account", "accounts")))
+		for _, line := range p.tableLines(s, -1) {
+			s.Printf("  %s\n", line)
+		}
+		s.Println()
+		input, ok := p.prompt("Choose a number " + s.Dim("(r rename · d remove · c refresh bucks · q quit)"))
+		if !ok {
+			return &PickerResult{Index: -1}, nil
+		}
 		switch {
-		case input == "" || input == "q" || input == "Q":
+		case input == "" || strings.EqualFold(input, "q"):
 			return &PickerResult{Index: -1}, nil
 		case strings.EqualFold(input, "r"):
-			return p.askRename()
+			if idx, ok := p.askIndex("Rename which account?"); ok {
+				p.renameAt(idx)
+			}
 		case strings.EqualFold(input, "d"):
-			return p.askDelete()
+			if idx, ok := p.askIndex("Remove which account?"); ok {
+				p.deleteAt(idx)
+			}
 		case strings.EqualFold(input, "c"):
-			p.askCredits()
-			continue
+			if idx, ok := p.askIndex("Refresh Bucks for which account?"); ok {
+				p.refreshAt(idx)
+			}
 		default:
 			n, err := strconv.Atoi(input)
 			if err != nil || n < 1 || n > len(p.state.Accounts) {
-				fmt.Fprintf(os.Stderr, "invalid selection\n")
+				ui.Err.Warn("Pick a number from 1 to %d.", len(p.state.Accounts))
 				continue
 			}
 			return &PickerResult{Index: n - 1}, nil
 		}
+		s.Println()
 	}
 }
 
-func (p *picker) askRename() (*PickerResult, error) {
-	fmt.Println("Rename an account:")
-	fmt.Println()
-	for i, acc := range p.state.Accounts {
-		fmt.Printf("  %d. %s (%s)\n", i+1, acc.Email, acc.UserID)
-	}
-	fmt.Println()
-	fmt.Print("Choose account to rename (number, or q to quit): ")
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if !scanner.Scan() {
-		return &PickerResult{Index: -1}, nil
-	}
-	input := strings.TrimSpace(scanner.Text())
-	if input == "" || input == "q" || input == "Q" {
-		return &PickerResult{Index: -1}, nil
+func (p *picker) askIndex(q string) (int, bool) {
+	input, ok := p.prompt(q + " " + ui.Out.Dim("(number, empty to cancel)"))
+	if !ok || input == "" {
+		return 0, false
 	}
 	n, err := strconv.Atoi(input)
 	if err != nil || n < 1 || n > len(p.state.Accounts) {
-		fmt.Fprintf(os.Stderr, "invalid selection\n")
-		return nil, nil
+		ui.Err.Warn("Pick a number from 1 to %d.", len(p.state.Accounts))
+		return 0, false
 	}
+	return n - 1, true
+}
 
-	acc := p.state.Accounts[n-1]
-	fmt.Printf("New name for %s (or leave empty to clear, q to cancel): ", acc.Email)
-	if !scanner.Scan() {
-		return &PickerResult{Index: -1}, nil
+// renameAt asks for a new display name for row idx (empty clears it).
+func (p *picker) renameAt(idx int) {
+	acc := p.state.Accounts[idx]
+	current := acc.Alias
+	if current == "" {
+		current = ui.SymDash
 	}
-	newName := strings.TrimSpace(scanner.Text())
-	if newName == "q" || newName == "Q" {
-		return &PickerResult{Index: -1}, nil
+	newName, ok := p.prompt(fmt.Sprintf("New name for %s %s", ui.Out.Bold(registry.Sanitize(acc.Email)),
+		ui.Out.Dim("(now "+current+"; empty clears, Esc/q cancels)")))
+	if !ok || strings.EqualFold(newName, "q") || newName == "\x1b" {
+		return
 	}
-
-	if newName == "" {
-		if err := p.mgr.Edit(func(state *registry.State) error {
-			idx, err := registry.ResolveIndex(state, acc.Key)
-			if err != nil {
-				return err
-			}
-			state.Accounts[idx].Alias = ""
-			if p.jsonMode {
-				return p.jsonOutput(true, map[string]interface{}{
-					"account": state.Accounts[idx],
-				})
-			}
-			fmt.Printf("Cleared alias for %s\n", acc.Email)
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-	} else {
+	if newName != "" {
 		if err := registry.ValidateAlias(newName); err != nil {
-			fmt.Fprintf(os.Stderr, "invalid alias: %v\n", err)
-			return nil, nil
-		}
-		if err := p.mgr.Edit(func(state *registry.State) error {
-			idx, err := registry.ResolveIndex(state, acc.Key)
-			if err != nil {
-				return err
-			}
-			if collision(state, idx, newName) {
-				return fmt.Errorf("alias collides with another account identifier")
-			}
-			state.Accounts[idx].Alias = newName
-			if p.jsonMode {
-				return p.jsonOutput(true, map[string]interface{}{
-					"account": state.Accounts[idx],
-				})
-			}
-			fmt.Printf("Set alias '%s' for %s\n", newName, acc.Email)
-			return nil
-		}); err != nil {
-			return nil, err
+			ui.Err.Fail("Invalid name: %v", err)
+			return
 		}
 	}
-
-	return p.Run()
+	err := p.mgr.Edit(func(state *registry.State) error {
+		i, err := registry.ResolveIndex(state, acc.Key)
+		if err != nil {
+			return err
+		}
+		if newName != "" && collision(state, i, newName) {
+			return fmt.Errorf("alias collides with another account identifier")
+		}
+		state.Accounts[i].Alias = newName
+		return nil
+	})
+	switch {
+	case err != nil:
+		ui.Err.Fail("%s", sentence(err.Error()))
+	case newName == "":
+		ui.Out.Success("Cleared the name of %s", registry.Sanitize(acc.Email))
+	default:
+		ui.Out.Success("Renamed %s to %s", registry.Sanitize(acc.Email), ui.Out.AccentBold(newName))
+	}
 }
 
-func (p *picker) askDelete() (*PickerResult, error) {
-	fmt.Println("Delete an account:")
-	fmt.Println()
-	for i, acc := range p.state.Accounts {
-		fmt.Printf("  %d. %s (%s)\n", i+1, acc.Email, acc.UserID)
-	}
-	fmt.Println()
-	fmt.Print("Choose account to delete (number, or q to quit): ")
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if !scanner.Scan() {
-		return &PickerResult{Index: -1}, nil
-	}
-	input := strings.TrimSpace(scanner.Text())
-	if input == "" || input == "q" || input == "Q" {
-		return &PickerResult{Index: -1}, nil
-	}
-	n, err := strconv.Atoi(input)
-	if err != nil || n < 1 || n > len(p.state.Accounts) {
-		fmt.Fprintf(os.Stderr, "invalid selection\n")
-		return nil, nil
-	}
-
-	acc := p.state.Accounts[n-1]
-	fmt.Printf("Delete %s (%s)? [y/N]: ", acc.Email, acc.UserID)
-	if !scanner.Scan() {
-		return &PickerResult{Index: -1}, nil
-	}
-	confirm := strings.TrimSpace(scanner.Text())
-	if confirm != "y" && confirm != "Y" {
-		fmt.Println("Cancelled.")
-		return p.Run()
-	}
-
+// deleteAt removes row idx from the registry after confirmation. Files stay.
+func (p *picker) deleteAt(idx int) {
+	acc := p.state.Accounts[idx]
 	if len(p.state.Accounts) == 1 {
-		fmt.Println("Cannot remove the only account.")
-		return p.Run()
+		ui.Err.Warn("Cannot remove the only account.")
+		return
 	}
-
-	if err := p.mgr.Edit(func(state *registry.State) error {
-		idx := -1
-		for i, a := range state.Accounts {
+	if p.running[acc.Key] {
+		ui.Err.Warn("%s has a running session; stop it first (or: freebuff-auth remove %d --yes --force).",
+			accountLabel(acc), idx+1)
+		return
+	}
+	answer, ok := p.prompt(fmt.Sprintf("Remove %s from freebuff-auth? %s", ui.Out.Bold(accountLabel(acc)),
+		ui.Out.Dim("Its profile folder is kept. [y/N]")))
+	if !ok || !strings.EqualFold(answer, "y") {
+		ui.Out.Printf("  %s\n", ui.Out.Dim("Cancelled."))
+		return
+	}
+	err := p.mgr.Edit(func(state *registry.State) error {
+		i := -1
+		for j, a := range state.Accounts {
 			if a.Key == acc.Key {
-				idx = i
+				i = j
 				break
 			}
 		}
-		if idx < 0 {
+		if i < 0 {
 			return fmt.Errorf("account not found")
 		}
 		if len(state.Accounts) == 1 {
 			return fmt.Errorf("cannot remove the only account")
 		}
 		if acc.Key == state.Active {
-			next := idx + 1
+			next := i + 1
 			if next >= len(state.Accounts) {
-				next = idx - 1
+				next = i - 1
 			}
 			state.Active = state.Accounts[next].Key
 		}
-		state.Accounts = append(state.Accounts[:idx], state.Accounts[idx+1:]...)
-		if p.jsonMode {
-			return p.jsonOutput(true, map[string]interface{}{
-				"removed": acc,
-			})
-		}
-		fmt.Printf("Removed account %s (%s)\n", acc.Email, acc.UserID)
+		state.Accounts = append(state.Accounts[:i], state.Accounts[i+1:]...)
 		return nil
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "remove failed: %v\n", err)
-		return nil, err
+	})
+	if err != nil {
+		ui.Err.Fail("Remove failed: %v", err)
+		return
 	}
+	ui.Out.Success("Removed %s %s", accountLabel(acc), ui.Out.Dim("(profile kept at "+acc.ConfigDir+")"))
+}
 
-	return p.Run()
+// refreshAt re-fetches one account's balance (`c`). It only talks to the
+// configured endpoint, honouring the sandbox guard.
+func (p *picker) refreshAt(idx int) {
+	acc := p.state.Accounts[idx]
+	baseURL := credits.BaseURLFromEnv(os.Getenv)
+	sandbox.RequireLoopback(baseURL)
+
+	cfg, err := config.Load(p.mgr.Root)
+	if err != nil {
+		ui.Err.Fail("Reading config: %v", err)
+		return
+	}
+	ui.Out.Info("Fetching Bucks for %s…", accountLabel(acc))
+	client := credits.New(baseURL)
+	cache := credits.NewCache(p.mgr.Root)
+	row := fetchBalanceCtx(context.Background(), client, cache, acc, true,
+		time.Duration(cfg.CreditsTTLSeconds())*time.Second)
+	p.credits[acc.Key] = credits.Format(row.Entry.Snapshot, row.Status)
+	ui.Out.Success("%s: %s Bucks", accountLabel(acc), styleBucks(ui.Out, p.credits[acc.Key]))
 }
 
 func (p *picker) jsonOutput(ok bool, v interface{}) error {
@@ -441,41 +466,4 @@ func collision(state *registry.State, skip int, alias string) bool {
 		}
 	}
 	return false
-}
-
-// askCredits refreshes the cached balance of one account (`c` in the picker).
-// It only talks to the configured endpoint, honouring the sandbox guard.
-func (p *picker) askCredits() {
-	fmt.Print("Refresh balance for account number (or q to cancel): ")
-	scanner := bufio.NewScanner(os.Stdin)
-	if !scanner.Scan() {
-		return
-	}
-	input := strings.TrimSpace(scanner.Text())
-	if input == "" || strings.EqualFold(input, "q") {
-		return
-	}
-	n, err := strconv.Atoi(input)
-	if err != nil || n < 1 || n > len(p.state.Accounts) {
-		fmt.Fprintf(os.Stderr, "invalid selection\n")
-		return
-	}
-	acc := p.state.Accounts[n-1]
-
-	baseURL := credits.BaseURLFromEnv(os.Getenv)
-	sandbox.RequireLoopback(baseURL)
-
-	cfg, err := config.Load(p.mgr.Root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "reading config: %v\n", err)
-		return
-	}
-
-	client := credits.New(baseURL)
-	cache := credits.NewCache(p.mgr.Root)
-	row := fetchBalanceCtx(context.Background(), client, cache, acc, true,
-		time.Duration(cfg.CreditsTTLSeconds())*time.Second)
-
-	p.credits[acc.Key] = credits.Format(row.Entry.Snapshot, row.Status)
-	fmt.Printf("Balance for %s: %s\n", registry.Sanitize(runs.NameForAccount(acc)), p.credits[acc.Key])
 }

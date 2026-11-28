@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +104,17 @@ func TestResolveBinary_FromEnv(t *testing.T) {
 	}
 	if path != "/fake/path/freebuff" {
 		t.Fatalf("expected /fake/path/freebuff, got %s", path)
+	}
+}
+
+func TestRun_MissingBinaryIsAFriendlyError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-freebuff")
+	t.Setenv("FREEBUFF_BIN", missing)
+	err := Run(t.TempDir(), nil)
+	if err == nil {
+		t.Fatal("expected an error for a missing binary")
+	}
+	if !strings.Contains(err.Error(), "freebuff binary not found") || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("unhelpful error: %v", err)
 	}
 }

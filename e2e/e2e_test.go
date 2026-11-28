@@ -268,13 +268,13 @@ func TestJ4_J5_ParallelRunsAndSwitch(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	var sessions string
 	for time.Now().Before(deadline) {
-		sessions = e.mustRun("sessions")
-		if strings.Count(sessions, "PID ") >= 2 {
+		sessions = e.mustRun("--json", "sessions")
+		if strings.Count(sessions, `"pid"`) >= 2 {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if strings.Count(sessions, "PID ") < 2 {
+	if strings.Count(sessions, `"pid"`) < 2 {
 		t.Fatalf("expected 2 running sessions, got:\n%s", sessions)
 	}
 
@@ -331,9 +331,14 @@ func TestJ14_J16_BucksColumnAndTokenSafety(t *testing.T) {
 	credsHash := hashFile(t, filepath.Join(e.root, "profiles", "user-42", "credentials.json"))
 
 	out := e.mustRun("list")
-	for _, want := range []string{"Bucks: 42", "Bucks: 0", "Bucks: !auth"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in list output:\n%s", want, out)
+	// The list is a table: each account's row carries its Bucks cell.
+	for name, want := range map[string]string{"rich": "42", "empty": "0", "revoked": "!auth"} {
+		row := tableRow(out, name)
+		if row == "" {
+			t.Fatalf("no row for %s in list output:\n%s", name, out)
+		}
+		if !strings.Contains(" "+row+" ", " "+want+" ") {
+			t.Fatalf("row for %s has no Bucks %q: %q\n%s", name, want, row, out)
 		}
 	}
 
@@ -532,4 +537,14 @@ func hashFile(t *testing.T, path string) string {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// tableRow returns the first line of a rendered table that names the account.
+func tableRow(out, name string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(" "+line+" ", " "+name+" ") {
+			return line
+		}
+	}
+	return ""
 }

@@ -1,10 +1,11 @@
 package cli
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 func (a *App) statusWithSessions(mgr *registry.Manager) error {
@@ -50,44 +51,26 @@ func (a *App) statusWithSessions(mgr *registry.Manager) error {
 		})
 	}
 
-	fmt.Println("Accounts:")
-	fmt.Println()
-	for i, acc := range state.Accounts {
-		active := ""
-		if acc.Key == state.Active {
-			active = " [ACTIVE]"
-		}
-		fmt.Printf("%d. %s <%s>%s\n", i+1, acc.Email, acc.UserID, active)
-		if acc.Alias != "" {
-			fmt.Printf("   Alias: %s\n", acc.Alias)
-		}
-		if acc.Name != "" {
-			fmt.Printf("   Name: %s\n", acc.Name)
-		}
-		fmt.Printf("   Profile: %s\n", acc.ConfigDir)
-		if acc.CreatedAtUnix > 0 {
-			fmt.Printf("   Added: %s\n", registry.AddedAtLocal(acc.CreatedAtUnix))
-		}
-		fmt.Println()
+	out := ui.Out
+	if len(state.Accounts) == 0 {
+		out.Printf("%s\n\n", out.Dim("No accounts registered yet."))
+		out.Hints([2]string{"freebuff-auth login --alias work", "log in a new account"})
+		return nil
 	}
 
-	if len(records) > 0 {
-		fmt.Println("Running sessions:")
-		fmt.Println()
-		for _, r := range records {
-			fmt.Printf("PID %d\n", r.PID)
-			fmt.Printf("  Account: %s\n", r.AccountKey)
-			fmt.Printf("  Started: %s\n", r.StartedAt)
-			fmt.Printf("  CWD: %s\n", r.CWD)
-			if r.ArgsHash != "" {
-				fmt.Printf("  Args hash: %s\n", r.ArgsHash)
-			}
-			if r.ChatID != "" {
-				fmt.Printf("  Chat: %s\n", r.ChatID)
-			}
-			fmt.Println()
-		}
+	sub := []string{plural(len(state.Accounts), "account", "accounts")}
+	if h := historyLabel(mgr.Root); h != "" {
+		sub = append(sub, h)
 	}
+	out.Title("freebuff-auth status", strings.Join(sub, " "+ui.SymDot+" "))
+	out.Println()
 
+	counts := map[string]int{}
+	for _, r := range records {
+		counts[r.AccountKey]++
+	}
+	accountTable(out, &state, state.Accounts, accountTableOpts{activeKey: state.Active, running: counts}).Print(out)
+	out.Println()
+	printSessionTable(out, &state, records)
 	return nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 )
@@ -30,7 +31,7 @@ func (a *App) cmdRename(mgr *registry.Manager) error {
 					"account": acc,
 				})
 			}
-			fmt.Printf("Cleared alias for %s\n", acc.Email)
+			ui.Out.Success("Cleared the name of %s", registry.Sanitize(acc.Email))
 			return nil
 		}
 
@@ -48,7 +49,7 @@ func (a *App) cmdRename(mgr *registry.Manager) error {
 				"account": acc,
 			})
 		}
-		fmt.Printf("Set alias '%s' for %s\n", name, acc.Email)
+		ui.Out.Success("Renamed %s to %s", registry.Sanitize(acc.Email), ui.Out.AccentBold(name))
 		return nil
 	})
 }

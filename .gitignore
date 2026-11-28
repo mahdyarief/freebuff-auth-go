@@ -1,5 +1,8 @@
 /bin/
 /dist/
+/npm/out/
+node_modules/
+*.tgz
 *.exe
 *.test
 *.out

@@ -22,14 +22,30 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: go vet
         run: go vet ./...
 
-      - name: go test
-        run: go test -count=1 ./...
+      - name: go test (sandboxed)
+        shell: bash
+        run: scripts/sandbox.sh go test -count=1 ./...
 
       - name: harness
-        run: go test -count=1 -run TestRepositoryPassesHarness ./internal/harness
+        shell: bash
+        run: scripts/sandbox.sh go test -count=1 -run TestRepositoryPassesHarness ./internal/harness
 
       - name: build
         run: go build ./...
+
+      - name: npm packaging tests
+        run: node --test npm/test/npm.test.mjs
+
+      - name: npm install smoke (this OS, snapshot version)
+        shell: bash
+        run: |
+          scripts/release-build.sh v0.0.0-ci
+          node npm/scripts/build-npm.mjs --version 0.0.0-ci
+          scripts/sandbox.sh npm/scripts/smoke.sh 0.0.0-ci

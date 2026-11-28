@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 	"os"
 	"path/filepath"
 	"time"
@@ -127,22 +128,37 @@ func (a *App) cmdDoctor(mgr *registry.Manager) error {
 		return a.jsonOutput(true, map[string]interface{}{"checks": checks})
 	}
 
-	failed := 0
+	s := ui.Out
+	s.Title("freebuff-auth doctor", Version)
+	s.Println()
+	width := 0
 	for _, c := range checks {
-		status := "ok"
+		if w := ui.Width(c.Name); w > width {
+			width = w
+		}
+	}
+	failed, warned := 0, 0
+	for _, c := range checks {
+		mark := s.Green(ui.SymOK)
 		switch {
 		case c.OK:
 		case c.Warning:
-			status = "warn"
+			mark = s.Yellow(ui.SymWarn)
+			warned++
 		default:
-			status = "FAIL"
+			mark = s.Red(ui.SymFail)
 			failed++
 		}
-		fmt.Printf("[%s] %s", status, c.Name)
-		if c.Detail != "" {
-			fmt.Printf(": %s", c.Detail)
-		}
-		fmt.Println()
+		s.Printf("  %s %s  %s\n", mark, ui.Pad(c.Name, width), s.Dim(c.Detail))
+	}
+	s.Println()
+	switch {
+	case failed > 0:
+		s.Fail("%s found", plural(failed, "problem", "problems"))
+	case warned > 0:
+		s.Warn("All good, with %s", plural(warned, "warning", "warnings"))
+	default:
+		s.Success("Everything looks healthy")
 	}
 	if failed > 0 {
 		return fmt.Errorf("doctor found %d problem(s)", failed)
@@ -157,7 +173,7 @@ func (a *App) cmdClean(mgr *registry.Manager) error {
 		if a.jsonMode {
 			return a.jsonOutput(true, map[string]interface{}{"removed": 0})
 		}
-		fmt.Println("No backups to clean.")
+		ui.Out.Printf("  %s\n", ui.Out.Dim("No backups to clean."))
 		return nil
 	}
 
@@ -181,6 +197,6 @@ func (a *App) cmdClean(mgr *registry.Manager) error {
 	if a.jsonMode {
 		return a.jsonOutput(true, map[string]interface{}{"removed": removed, "kept": len(after)})
 	}
-	fmt.Printf("Removed %d old backup(s); %d kept in %s\n", removed, len(after), filepath.Base(dir))
+	ui.Out.Success("Removed %s %s", plural(removed, "old backup", "old backups"), ui.Out.Dim(fmt.Sprintf("(%d kept in %s)", len(after), filepath.Base(dir))))
 	return nil
 }

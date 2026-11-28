@@ -51,5 +51,34 @@ func jsonError(code string, message string) error {
 
 	output, _ := json.Marshal(result)
 	fmt.Fprintln(os.Stderr, string(output))
-	return fmt.Errorf("%s: %s", code, message)
+	return &emittedJSONError{msg: code + ": " + message}
+}
+
+// emittedJSONError marks an error whose JSON envelope was already written, so
+// PrintError does not print a second one.
+type emittedJSONError struct{ msg string }
+
+func (e *emittedJSONError) Error() string { return e.msg }
+
+// jsonErrorCodes names each exit-code category in the JSON envelope.
+var jsonErrorCodes = map[int]string{
+	ExitError:    "error",
+	ExitUsage:    "usage",
+	ExitNotFound: "not_found",
+	ExitConflict: "conflict",
+	ExitNetwork:  "network",
+	ExitRefused:  "refused",
+}
+
+// jsonErrorEnvelope is {"ok":false,"error":{"code","message"}} for err.
+func jsonErrorEnvelope(err error) []byte {
+	code, ok := jsonErrorCodes[ExitCodeFor(err)]
+	if !ok {
+		code = "error"
+	}
+	out, _ := json.Marshal(map[string]interface{}{
+		"ok":    false,
+		"error": map[string]string{"code": code, "message": err.Error()},
+	})
+	return out
 }

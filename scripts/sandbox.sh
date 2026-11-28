@@ -1,18 +1,49 @@
 #!/usr/bin/env bash
+# Run a command with every freebuff-auth / Freebuff path pointed at a throwaway
+# directory, so it cannot read or write the real ~/.config, keychain or API.
 set -euo pipefail
 
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-	echo "Usage: $0 [--] <command...>"
-	echo "Jalankan perintah dalam sandbox untuk mencegah akses ke data asli."
+if [ "$#" -eq 0 ]; then
+	echo "Usage: $0 <command...>" >&2
+	exit 1
+fi
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+	echo "Usage: $0 <command...>"
+	echo "Runs <command> with HOME, FREEBUFF_AUTH_HOME, FREEBUFF_CONFIG_DIR and FREEBUFF_BIN inside a temp sandbox."
 	exit 0
 fi
 
-SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT
+SANDBOX="$(mktemp -d -t freebuff-auth-sandbox.XXXXXX)"
+case "$SANDBOX" in
+	*freebuff-auth-sandbox.*) ;;
+	*) echo "sandbox: unexpected temp dir '$SANDBOX'" >&2; exit 70 ;;
+esac
+# Native Windows binaries need a Windows path; keep every value in the same form
+# so the sandbox prefix check compares like with like.
+if command -v cygpath >/dev/null 2>&1; then SANDBOX="$(cygpath -m "$SANDBOX")"; fi
+
+cleanup() {
+	case "$SANDBOX" in
+		*freebuff-auth-sandbox.*) rm -rf -- "$SANDBOX" ;;
+	esac
+}
+trap cleanup EXIT
+
+mkdir -p "$SANDBOX/home" "$SANDBOX/auth" "$SANDBOX/config" "$SANDBOX/bin" "$SANDBOX/tmp"
 
 export FREEBUFF_AUTH_SANDBOX="$SANDBOX"
-export FREEBUFF_AUTH_HOME="$SANDBOX"
-export FREEBUFF_CONFIG_DIR="$SANDBOX"
-export FREEBUFF_BIN="$SANDBOX"
+# Temp dirs live inside the sandbox too, so t.TempDir() and fake binaries built
+# by tests pass the guard's "under the sandbox" check.
+export TMPDIR="$SANDBOX/tmp" TMP="$SANDBOX/tmp" TEMP="$SANDBOX/tmp"
+export HOME="$SANDBOX/home"
+export USERPROFILE="$SANDBOX/home"
+export XDG_CONFIG_HOME="$SANDBOX/home/.config"
+export FREEBUFF_AUTH_HOME="$SANDBOX/auth"
+export FREEBUFF_CONFIG_DIR="$SANDBOX/config"
+export FREEBUFF_BIN="$SANDBOX/bin/freebuff-not-installed"
+export FREEBUFF_AUTH_STORAGE=file
+export FREEBUFF_AUTH_API_URL="http://127.0.0.1:9"
+unset NEXT_PUBLIC_CODEBUFF_APP_URL
 
-exec "$@"
+# No exec: the EXIT trap must run to delete the sandbox.
+"$@"

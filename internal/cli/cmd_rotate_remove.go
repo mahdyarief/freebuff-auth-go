@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
@@ -55,9 +56,9 @@ func (a *App) cmdRotate(mgr *registry.Manager) error {
 		})
 	}
 
-	fmt.Printf("Rotated to %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
+	ui.Out.Success("Rotated to %s", who(ui.Out, acc))
 	if runFlag {
-		fmt.Println("Run freebuff with: freebuff-auth run")
+		return runAccount(mgr, &acc, nil, false, false)
 	}
 	return nil
 }
@@ -137,7 +138,7 @@ func (a *App) cmdRemove(mgr *registry.Manager) error {
 			"removed": acc,
 		})
 	}
-	fmt.Printf("Removed account %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
-	fmt.Println("Profile directory kept:", acc.ConfigDir)
+	ui.Out.Success("Removed %s", who(ui.Out, acc))
+	ui.Out.Printf("  %s\n", ui.Out.Dim("Profile kept at "+acc.ConfigDir+" (re-add with: freebuff-auth add <dir>)"))
 	return nil
 }

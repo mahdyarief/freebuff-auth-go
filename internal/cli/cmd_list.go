@@ -2,13 +2,13 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 func (a *App) cmdList(mgr *registry.Manager) error {
@@ -39,7 +39,12 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 				"accounts": []interface{}{},
 			})
 		}
-		fmt.Fprintln(os.Stderr, "No accounts registered.")
+		s := ui.Out
+		s.Printf("%s\n\n", s.Dim("No accounts registered yet."))
+		s.Hints(
+			[2]string{"freebuff-auth login --alias work", "log in a new account"},
+			[2]string{"freebuff-auth add", "or register the profile Freebuff already uses"},
+		)
 		return nil
 	}
 
@@ -61,43 +66,12 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 	// The Bucks column is fetched from the balance endpoint unless disabled.
 	balances, sharedNote := a.listBalances(mgr, rows, noCredits, refresh)
 
-	// In JSON mode stdout must carry nothing but the document, so the table is
-	// only painted for humans.
 	if !a.jsonMode {
-		for i, acc := range rows {
-			isActive := acc.Key == activeKey
-			prefix := "  "
-			if isActive {
-				prefix = "> "
-			}
-
-			name := ""
-			if acc.Alias != "" {
-				name = acc.Alias
-			} else {
-				name = acc.Email
-			}
-			line := fmt.Sprintf("%s%d. %s <%s>", prefix, i+1, name, acc.UserID)
-			if isActive {
-				line += " [active]"
-			}
-			if b, ok := balances[acc.Key]; ok {
-				line += fmt.Sprintf("  Bucks: %s", b)
-			}
-			fmt.Println(line)
-
-			if acc.Name != "" && acc.Alias == "" {
-				fmt.Fprintf(os.Stderr, "   Name: %s\n", acc.Name)
-			}
-			fmt.Fprintf(os.Stderr, "   Config: %s\n", acc.ConfigDir)
-
-			if acc.CreatedAtUnix > 0 {
-				fmt.Fprintf(os.Stderr, "   Added: %s\n", registry.AddedAtLocal(acc.CreatedAtUnix))
-			}
-		}
+		a.printAccountList(mgr, &state, rows, activeKey, balances, sharedNote, noCredits)
+		return nil
 	}
 
-	if a.jsonMode {
+	{
 		accounts := make([]map[string]interface{}, 0, len(rows))
 		for _, acc := range rows {
 			entry := map[string]interface{}{
@@ -124,12 +98,51 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 		}
 		return a.jsonOutput(true, out)
 	}
+}
 
-	if sharedNote != "" {
-		fmt.Printf("\nNote: %s\n", sharedNote)
+// printAccountList paints the human view of `list`.
+func (a *App) printAccountList(mgr *registry.Manager, state *registry.State, rows []registry.Account,
+	activeKey string, balances map[string]string, sharedNote string, noCredits bool) {
+	s := ui.Out
+
+	subtitle := []string{plural(len(state.Accounts), "account", "accounts")}
+	running := runningCounts()
+	if n := len(running); n > 0 {
+		total := 0
+		for _, c := range running {
+			total += c
+		}
+		subtitle = append(subtitle, plural(total, "session", "sessions")+" running")
 	}
+	if h := historyLabel(mgr.Root); h != "" {
+		subtitle = append(subtitle, h)
+	}
+	s.Title("freebuff-auth", strings.Join(subtitle, " "+ui.SymDot+" "))
+	s.Println()
 
-	return nil
+	var bucks map[string]string
+	if len(balances) > 0 {
+		bucks = balances
+	}
+	accountTable(s, state, rows, accountTableOpts{activeKey: activeKey, balances: bucks, running: running}).Print(s)
+	s.Println()
+
+	legend := []string{s.Green(ui.SymActive) + " active"}
+	if bucks != nil {
+		legend = append(legend, "Bucks = Freebucks you can spend now", s.Dim("*")+" cached")
+	}
+	s.Printf("  %s\n", s.Dim(strings.Join(legend, "   ")))
+	if sharedNote != "" {
+		s.Printf("  %s %s\n", s.Yellow(ui.SymWarn), sharedNote)
+	}
+	if bucks == nil && !noCredits {
+		s.Printf("  %s\n", s.Dim("Bucks are off (config credits.in_list=false)."))
+	}
+	s.Println()
+	s.Hints(
+		[2]string{"freebuff-auth run -a <name>", "run any account, in parallel"},
+		[2]string{"freebuff-switch", "pick and switch interactively"},
+	)
 }
 
 func (a *App) cmdAdd(mgr *registry.Manager) error {
@@ -171,11 +184,8 @@ func (a *App) cmdAdd(mgr *registry.Manager) error {
 			})
 		}
 
-		fmt.Printf("Added account %s (%s)\n", acc.Email, acc.UserID)
-		if alias != "" {
-			fmt.Printf("  Alias: %s\n", alias)
-		}
-		fmt.Printf("  Key: %s\n", acc.Key)
+		ui.Out.Success("Added %s", who(ui.Out, acc))
+		ui.Out.KV([2]string{"Profile", acc.ConfigDir}, [2]string{"User id", acc.UserID})
 		return nil
 	})
 }
@@ -208,7 +218,7 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		return fmt.Errorf("creating login profile: %w", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "Logging in to Freebuff in %s\n", loginDir)
+	ui.Err.Info("Opening Freebuff login in a new profile %s", ui.Err.Dim(loginDir))
 	if err := freebuff.Run(loginDir, []string{"login"}); err != nil {
 		return fmt.Errorf("freebuff login failed: %w", err)
 	}
@@ -236,7 +246,11 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 			})
 		}
 
-		fmt.Printf("Logged in as %s (%s)\n", acc.Email, acc.UserID)
+		ui.Out.Success("Logged in as %s", who(ui.Out, acc))
+		ui.Out.Hints(
+			[2]string{"freebuff-auth run -a " + accountLabel(acc), "start Freebuff with it"},
+			[2]string{"freebuff-auth switch " + accountLabel(acc), "make it the default"},
+		)
 		return nil
 	})
 }
@@ -282,28 +296,29 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 			})
 		}
 
-		fmt.Printf("Imported account %s (%s)\n", acc.Email, acc.UserID)
-		fmt.Printf("  From: %s\n", profileDir)
-		fmt.Printf("  To: %s\n", importDir)
+		ui.Out.Success("Imported %s", who(ui.Out, acc))
+		ui.Out.KV([2]string{"From", profileDir}, [2]string{"Profile", importDir})
 		return nil
 	})
 }
 
 func (a *App) cmdUsage(mgr *registry.Manager) error {
-	fmt.Println(`Freebuff-auth is a multi-account manager for the Freebuff CLI.
-
-It allows you to:
-- Register multiple Freebuff accounts
-- Switch between accounts easily
-- Share chat history across accounts (opt-in)
-- Run Freebuff with any account
-
-Quick start:
-  freebuff-auth login          # Login and register your first account
-  freebuff-auth list           # List all registered accounts
-  freebuff-auth switch 2       # Switch to account #2
-  freebuff-auth run -- --help  # Run freebuff with current account
-
-Use "freebuff-auth help" for a list of all commands.`)
+	s := ui.Out
+	s.Printf("%s  %s\n\n", s.AccentBold("freebuff-auth"), "several Freebuff accounts on one machine")
+	s.Println(s.Bold("Get started"))
+	s.Hints(
+		[2]string{"freebuff-auth login --alias work", "log in an account in its own profile"},
+		[2]string{"freebuff-auth login --alias personal", "…and another one"},
+		[2]string{"freebuff-auth list", "accounts, Bucks and running sessions"},
+		[2]string{"freebuff-auth run -a work", "run Freebuff as work (parallel-safe)"},
+		[2]string{"freebuff-switch", "pick the default account interactively"},
+	)
+	s.Println()
+	s.Println(s.Bold("Optional"))
+	s.Hints(
+		[2]string{"freebuff-auth history enable --yes", "one chat history for every account"},
+		[2]string{"freebuff-auth credits --all", "Freebucks detail per account"},
+	)
+	s.Printf("\n%s\n", s.Dim(`All commands: freebuff-auth help · details: freebuff-auth <command> --help`))
 	return nil
 }

@@ -90,10 +90,16 @@ func TestRun_Current_NoAccounts(t *testing.T) {
 
 	t.Setenv("FREEBUFF_AUTH_HOME", root)
 
-	err := Run([]string{"current"})
-	// current prints "No active account" but doesn't error — this is expected
-	if err != nil {
-		t.Logf("got error (acceptable): %v", err)
+	// Rust parity: `current` with no active account is an error (manager.selected()?),
+	// so scripts can branch on the exit code. Category: not found (3).
+	for _, args := range [][]string{{"current"}, {"--json", "current"}} {
+		err := Run(args)
+		if err == nil {
+			t.Fatalf("%v: expected error with no active account", args)
+		}
+		if got := ExitCodeFor(err); got != ExitNotFound {
+			t.Fatalf("%v: exit code = %d, want %d (err=%v)", args, got, ExitNotFound, err)
+		}
 	}
 }
 

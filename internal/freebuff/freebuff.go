@@ -17,14 +17,14 @@ const MaxCredentialsBytes int64 = 2 * 1024 * 1024
 
 // Profile represents a parsed freebuff profile from credentials.json.
 type Profile struct {
-	ID             string `json:"id"`
-	Email          string `json:"email"`
-	UserID         string `json:"user_id"`
-	FingerprintID  string `json:"fingerprintId"`
+	ID              string `json:"id"`
+	Email           string `json:"email"`
+	UserID          string `json:"user_id"`
+	FingerprintID   string `json:"fingerprintId"`
 	FingerprintHash string `json:"fingerprintHash"`
-	AuthToken      string `json:"authToken,omitempty"`
-	TokenStore     string `json:"tokenStore,omitempty"`
-	Name           string `json:"name,omitempty"`
+	AuthToken       string `json:"authToken,omitempty"`
+	TokenStore      string `json:"tokenStore,omitempty"`
+	Name            string `json:"name,omitempty"`
 }
 
 // ReadProfile reads and validates a credentials.json from dir.
@@ -142,7 +142,13 @@ func Run(configDir string, args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("freebuff binary not found at %s (install it with npm install -g freebuff, or fix FREEBUFF_BIN)", binaryPath)
+		}
+		return err
+	}
+	return nil
 }
 
 // Env returns the environment variables needed to run freebuff with a given config dir.

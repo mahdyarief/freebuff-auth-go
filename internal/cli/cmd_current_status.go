@@ -2,10 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"os"
+	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 func (a *App) cmdCurrent(mgr *registry.Manager) error {
@@ -15,16 +16,12 @@ func (a *App) cmdCurrent(mgr *registry.Manager) error {
 	}
 
 	if state.Active == "" {
+		// Rust parity: an error (exit 3), not a silent success.
+		const msg = "no active account; run `freebuff-auth login` or `add`"
 		if a.jsonMode {
-			return a.jsonOutput(false, map[string]interface{}{
-				"error": map[string]string{
-					"code":    "no_active",
-					"message": "no active account",
-				},
-			})
+			return jsonError("no_active", msg)
 		}
-		fmt.Println("No active account.")
-		return nil
+		return fmt.Errorf("%s", msg)
 	}
 
 	for _, acc := range state.Accounts {
@@ -34,18 +31,7 @@ func (a *App) cmdCurrent(mgr *registry.Manager) error {
 					"account": acc,
 				})
 			}
-			name := acc.Email
-			if acc.Alias != "" {
-				name = acc.Alias
-			}
-			fmt.Printf("#%d %s <%s>\n", AccountNumber(&state, acc.Key), name, acc.UserID)
-			if acc.Alias != "" {
-				fmt.Printf("  Alias: %s\n", acc.Alias)
-			}
-			if acc.Name != "" {
-				fmt.Printf("  Name: %s\n", acc.Name)
-			}
-			fmt.Printf("  Profile: %s\n", acc.ConfigDir)
+			printAccountCard(ui.Out, &state, acc)
 			return nil
 		}
 	}
@@ -89,14 +75,35 @@ func (a *App) cmdPaths(mgr *registry.Manager) error {
 		})
 	}
 
-	fmt.Printf("Account %s (%s)\n", acc.Email, acc.UserID)
-	fmt.Printf("  Profile: %s\n", acc.ConfigDir)
-	fmt.Printf("  Registry: %s\n", mgr.Root)
-	fmt.Printf("  Accounts file: %s\n", mgr.RegistryPath())
-	fmt.Printf("  Original config: %s\n", mgr.OriginalDir)
-	fmt.Printf("  Live config: %s\n", mgr.OriginalDir)
-
+	out := ui.Out
+	out.Title(accountLabel(acc), fmt.Sprintf("#%d %s %s", AccountNumber(&state, acc.Key), ui.SymDot, acc.UserID))
+	out.KV(
+		[2]string{"Profile", acc.ConfigDir},
+		[2]string{"Live dir", mgr.OriginalDir},
+		[2]string{"Registry", mgr.RegistryPath()},
+		[2]string{"Home", mgr.Root},
+	)
 	return nil
+}
+
+// printAccountCard is the detail view of one account (current).
+func printAccountCard(s *ui.Stream, state *registry.State, acc registry.Account) {
+	sub := []string{fmt.Sprintf("#%d", AccountNumber(state, acc.Key)), "active"}
+	if n := runningCounts()[acc.Key]; n > 0 {
+		sub = append(sub, plural(n, "session", "sessions")+" running")
+	}
+	s.Printf("%s %s  %s\n", s.Green(ui.SymActive), s.AccentBold(accountLabel(acc)), s.Dim(strings.Join(sub, " "+ui.SymDot+" ")))
+	email := ""
+	if acc.Alias != "" {
+		email = registry.Sanitize(acc.Email)
+	}
+	s.KV(
+		[2]string{"Email", email},
+		[2]string{"Name", registry.Sanitize(acc.Name)},
+		[2]string{"User id", acc.UserID},
+		[2]string{"Profile", acc.ConfigDir},
+		[2]string{"Added", registry.AddedAtLocal(acc.CreatedAtUnix)},
+	)
 }
 
 func AccountNumber(state *registry.State, key string) int {
@@ -148,10 +155,7 @@ func (a *App) cmdRunLegacy(mgr *registry.Manager) error {
 	}
 
 	// Run freebuff with config dir
-	fmt.Fprintf(os.Stderr, "Running freebuff as %s (%s)\n", activeAcc.Email, activeAcc.UserID)
-	fmt.Fprintf(os.Stderr, "  Binary: %s\n", binaryPath)
-	fmt.Fprintf(os.Stderr, "  Config: %s\n", activeAcc.ConfigDir)
-	fmt.Fprintf(os.Stderr, "  Args: %v\n", freebuffArgs)
+	printRunBanner(*activeAcc, binaryPath, freebuffArgs)
 
 	return freebuff.Run(activeAcc.ConfigDir, freebuffArgs)
 }

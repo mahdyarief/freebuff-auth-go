@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -60,8 +61,16 @@ func (c *Cache) Get(key string, ttl time.Duration) (Entry, bool, bool) {
 	return entry, true, fresh
 }
 
+// putLocks serialises read-modify-write per cache file: `list` fetches
+// balances in parallel and unsynchronised Puts would drop each other's entries.
+var putLocks sync.Map // path -> *sync.Mutex
+
 // Put stores entry for key, preserving the rest of the cache.
 func (c *Cache) Put(key string, entry Entry) error {
+	mu, _ := putLocks.LoadOrStore(c.Path, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
 	accounts := c.Load()
 	accounts[key] = entry
 	return c.save(accounts)
