@@ -317,11 +317,11 @@ Setiap task: test dulu, implementasi, `make verify`, commit kecil. Status: ☐ b
 
 ### Fase 2: Shared history
 
-- ☐ **T9 `history` store, merge, `message-history` merge** (D2, unit test).
-- ☐ **T10 `history enable/disable/status`** + `.migration.json` + J6, J10, J13.
-- ☐ **T11 Integrasi hook ke `run/login/add/import/switch`** + J7, J8, J9, J11.
-- ☐ **T11b Owners index + fresh trace** + J7.
-- ☐ **T12 `history doctor [--fix]`, `history export`, `doctor`** + J12.
+- ☑ **T9 `history` store, merge, `message-history` merge** (D2). `internal/history` hanya menyentuh `projects/` dan `message-history.json`, tidak mengimpor `registry`/`tokenstore`. Unit test: merge (urutan, dedupe, cap 1000), enable/disable, adopt, tanpa kehilangan chat.
+- ☑ **T10 `history enable/disable/status`** + `.migration.json`. `enable [--yes] [--mode link|sync]` (tolak bila ada sesi berjalan, backup `projects/` dulu, idempoten), `disable [--yes] [--keep-only-active]`, `sync`, `status`. J6/J10/J13 sebagian tercakup unit test; skenario e2e menyusul.
+- ☑ **T11 Integrasi hook ke `run/login/add/import/switch`**: pre-run `SyncIn` + fresh trace, post-run `SyncOut` + `RecordOwners`, dan akun baru (`add`/`login`/`import`) otomatis `Adopt` bila mode ≠ off.
+- ☑ **T11b Owners index + fresh trace**. `owners.json`, `FreshTraceFor` menghapus `traceSessionId` chat milik akun lain (inkremental), `RecordOwners` menandai chat yang berubah selama sesi.
+- ☑ **T12 `history doctor [--fix]`, `history export`**: deteksi `projects/` tidak ter-link, owner yang akunnya sudah hilang, migrasi setengah jalan; `export` menyalin chat tanpa `log.jsonl`. `doctor` global (cek binary/keychain/saldo) belum ada.
 
 ### Fase 3: Rilis
 

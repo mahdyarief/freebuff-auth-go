@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
@@ -78,6 +79,12 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 		}
 	}
 
+	// Shared history: pull chats in and freshen foreign traces before starting.
+	if err := historyPreRun(mgr, acc); err != nil {
+		return err
+	}
+	startedAt := time.Now()
+
 	// Record the run before exec so sessions can see it.
 	store := runs.NewStore()
 	runArgsHash := runs.ArgsHash(freebuffArgs)
@@ -101,12 +108,18 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 		return fmt.Errorf("finding freebuff: %w", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "Running freebuff as %s (%s)\n", acc.Email, acc.UserID)
+	fmt.Fprintf(os.Stderr, "Running freebuff as %s (%s)\n", registry.Sanitize(acc.Email), acc.UserID)
 	fmt.Fprintf(os.Stderr, "  Binary: %s\n", binaryPath)
 	fmt.Fprintf(os.Stderr, "  Config: %s\n", acc.ConfigDir)
 	fmt.Fprintf(os.Stderr, "  Args: %v\n", freebuffArgs)
 
-	return freebuff.Run(acc.ConfigDir, freebuffArgs)
+	runErr := freebuff.Run(acc.ConfigDir, freebuffArgs)
+
+	// Merge the session's chats and prompt history back into the shared store.
+	if err := historyPostRun(mgr, acc, startedAt); err != nil && runErr == nil {
+		return err
+	}
+	return runErr
 }
 
 // continuedChatID returns the chat id a `--continue` invocation would resume.

@@ -99,6 +99,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdSessions(mgr)
 	case "credits":
 		return a.cmdCredits(mgr)
+	case "history":
+		return a.cmdHistory(mgr)
 	case "usage":
 		return a.cmdUsage(mgr)
 	case "help":
@@ -128,6 +130,7 @@ Commands:
   run                Run freebuff with current account
   sessions           Show running freebuff-auth sessions
   credits            Show Freebucks balance
+  history            Shared chat history (status/enable/disable/sync/doctor/export)
   usage              Show usage information
   help               Show this help
 

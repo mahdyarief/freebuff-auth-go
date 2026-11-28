@@ -152,6 +152,10 @@ func (a *App) cmdAdd(mgr *registry.Manager) error {
 		if err != nil {
 			return err
 		}
+		// Shared history: a new account inherits existing chats.
+		if err := historyAdoptProfile(mgr, acc); err != nil {
+			return err
+		}
 
 		if a.jsonMode {
 			return a.jsonOutput(true, map[string]interface{}{
@@ -203,6 +207,9 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		if err != nil {
 			return err
 		}
+		if err := historyAdoptProfile(mgr, acc); err != nil {
+			return err
+		}
 
 		if a.jsonMode {
 			return a.jsonOutput(true, map[string]interface{}{
@@ -243,6 +250,9 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 	return mgr.Edit(func(state *registry.State) error {
 		acc, err := registry.Register(state, *profile, importDir, false, alias)
 		if err != nil {
+			return err
+		}
+		if err := historyAdoptProfile(mgr, acc); err != nil {
 			return err
 		}
 
