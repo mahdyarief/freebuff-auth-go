@@ -3,8 +3,11 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mahdyarief/freebuff-auth-go/internal/freebuff"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 )
 
@@ -194,16 +197,27 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		return fmt.Errorf("usage: freebuff-auth login [--alias NAME]")
 	}
 
-	return mgr.Edit(func(state *registry.State) error {
-		profile, err := registry.ReadProfile(mgr.OriginalDir)
-		if err != nil {
-			return fmt.Errorf("reading live profile: %w", err)
-		}
-		if profile == nil {
-			return fmt.Errorf("no valid credentials.json found in %s", mgr.OriginalDir)
-		}
+	// Log in inside a fresh, isolated profile so the live dir is untouched.
+	loginDir, err := mgr.SnapshotOriginal("login-" + strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err != nil {
+		return fmt.Errorf("creating login profile: %w", err)
+	}
 
-		acc, err := registry.Register(state, *profile, mgr.OriginalDir, true, alias)
+	fmt.Fprintf(os.Stderr, "Logging in to Freebuff in %s\n", loginDir)
+	if err := freebuff.Run(loginDir, []string{"login"}); err != nil {
+		return fmt.Errorf("freebuff login failed: %w", err)
+	}
+
+	profile, err := registry.ReadProfile(loginDir)
+	if err != nil {
+		return fmt.Errorf("reading profile: %w", err)
+	}
+	if profile == nil {
+		return fmt.Errorf("freebuff login produced no credentials.json in %s", loginDir)
+	}
+
+	return mgr.Edit(func(state *registry.State) error {
+		acc, err := registry.Register(state, *profile, loginDir, false, alias)
 		if err != nil {
 			return err
 		}
