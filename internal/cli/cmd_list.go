@@ -222,20 +222,28 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 	// profile: a copied token would make this account sign in as the live one.
 	loginDir, err := mgr.NewLoginProfile("login-" + strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err != nil {
-		return fmt.Errorf("creating login profile: %w", err)
+		return fmt.Errorf("creating login profile: %w%s", err, loginRetryHint)
 	}
+	// Until the account is registered, any failure removes the new folder
+	// (and whatever login Freebuff saved for it), so a retry starts clean.
+	registered := false
+	defer func() {
+		if !registered {
+			_ = mgr.DiscardLoginProfile(loginDir)
+		}
+	}()
 
 	ui.Err.Info("Opening Freebuff login in a new profile %s", ui.Err.Dim(loginDir))
 	if err := freebuff.Run(loginDir, []string{"login"}); err != nil {
-		return fmt.Errorf("freebuff login failed: %w", err)
+		return fmt.Errorf("freebuff login failed: %w%s", err, loginRetryHint)
 	}
 
 	profile, err := registry.ReadProfile(loginDir)
 	if err != nil {
-		return fmt.Errorf("reading profile: %w", err)
+		return fmt.Errorf("reading the new login: %w%s", err, loginRetryHint)
 	}
 	if profile == nil {
-		return fmt.Errorf("freebuff login produced no credentials.json in %s", loginDir)
+		return fmt.Errorf("freebuff login finished without signing in (no credentials.json)%s", loginRetryHint)
 	}
 
 	return mgr.Edit(func(state *registry.State) error {
@@ -243,6 +251,7 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		if err != nil {
 			return err
 		}
+		registered = true
 		if err := historyAdoptProfile(mgr, acc); err != nil {
 			return err
 		}
@@ -330,3 +339,7 @@ func (a *App) cmdUsage(mgr *registry.Manager) error {
 	s.Printf("\n%s\n", s.Dim(`All commands: freebuff-auth help · details: freebuff-auth <command> --help`))
 	return nil
 }
+
+// loginRetryHint ends every login error: nothing was registered and the new
+// folder was removed, so the user can simply try again.
+const loginRetryHint = "\nNothing was saved; run freebuff-auth login again, or freebuff-auth doctor to check this machine"

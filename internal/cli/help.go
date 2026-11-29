@@ -118,7 +118,7 @@ func Commands() []CommandHelp {
 		{Name: "current", Group: groupMaint, Summary: "The active account"},
 		{Name: "status", Group: groupMaint, Summary: "All accounts plus running sessions"},
 		{Name: "paths", Aliases: []string{"path"}, Group: groupMaint, Args: "<query>", Summary: "Where an account's files live"},
-		{Name: "doctor", Group: groupMaint, Args: "[--no-network]", Summary: "Check binary, registry, profiles, history and the balance API"},
+		{Name: "doctor", Group: groupMaint, Args: "[--no-network] [--fix]", Summary: "Check binary, registry, profiles, history and the balance API"},
 		{Name: "backup", Group: groupMaint, Args: "<list|restore FILE>", Summary: "Registry backups (taken before every change)"},
 		{Name: "clean", Group: groupMaint, Summary: "Prune old backups (keeps the newest five of each kind)"},
 		{Name: "alias", Group: groupMaint, Args: "<set|clear|list>", Summary: "Low-level alias commands (rename is the friendly form)"},

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The bug (found 2026-11-29 on a real machine): `login` created the new
@@ -130,4 +131,80 @@ func TestRelogin_RefusesWhileThatAccountRuns(t *testing.T) {
 		t.Fatalf("relogin of another account must work while a runs: %v\n%s", err, out)
 	}
 	_ = holder.Wait()
+}
+
+// A login that fails leaves nothing behind, not even a token Freebuff saved
+// before failing, and says how to go on.
+func TestLogin_FailureLeavesNothingBehind(t *testing.T) {
+	e := newEnv(t)
+	e.addProfile("user-a", "a")
+	t.Setenv("FAKE_USER_ID", "user-new")
+	t.Setenv("FAKE_EXIT", "1")
+	out, err := e.run("login")
+	if err == nil || !strings.Contains(out, "Nothing was saved; run freebuff-auth login again") {
+		t.Fatalf("login must fail with a retry hint: %v\n%s", err, out)
+	}
+	entries, _ := os.ReadDir(filepath.Join(e.home, "profiles"))
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), "login-") {
+			t.Fatalf("failed login left %s behind", en.Name())
+		}
+	}
+	if strings.Contains(e.mustRun("list", "--no-credits"), "user-new") {
+		t.Fatal("a failed login must not register an account")
+	}
+}
+
+func TestDoctor_ChecksAndFixes(t *testing.T) {
+	e := newEnv(t)
+	e.addProfile("user-a", "a")
+	e.addProfile("user-b", "b")
+
+	out := e.mustRun("doctor", "--no-network")
+	for _, want := range []string{"token-store", "save, read and delete work", "2 accounts signed in", "every account has its own login"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("healthy doctor lacks %q:\n%s", want, out)
+		}
+	}
+
+	// A failed login from an old version: an empty folder, an hour old.
+	stale := filepath.Join(e.home, "profiles", "login-old")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hour := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(stale, hour, hour)
+	// A login still running elsewhere: empty and fresh, must be left alone.
+	fresh := filepath.Join(e.home, "profiles", "login-now")
+	_ = os.MkdirAll(fresh, 0o700)
+	// A removed account's folder with a login: reported, never deleted.
+	kept := filepath.Join(e.home, "profiles", "removed")
+	_ = os.MkdirAll(kept, 0o700)
+	writeJSONFile(t, filepath.Join(kept, "credentials.json"), map[string]any{"default": map[string]any{"id": "x"}})
+	// An interrupted relogin of b.
+	bDir := filepath.Join(e.root, "profiles", "user-b")
+	if err := os.Rename(filepath.Join(bDir, "credentials.json"), filepath.Join(bDir, "credentials.json.relogin-backup")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A warning, not a failure: the other accounts still work.
+	out = e.mustRun("doctor", "--no-network")
+	for _, want := range []string{"#2 lost their login", "#2 has an interrupted relogin", "1 empty folder left by failed logins; run doctor --fix", "1 folder no account uses (1 still signed in)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("doctor lacks %q:\n%s", want, out)
+		}
+	}
+
+	out = e.mustRun("doctor", "--no-network", "--fix")
+	for _, want := range []string{"put the previous login back", "removed 1 empty folder", "Everything looks healthy"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("doctor --fix lacks %q:\n%s", want, out)
+		}
+	}
+	for dir, wantGone := range map[string]bool{stale: true, fresh: false, kept: false} {
+		_, err := os.Stat(dir)
+		if gone := os.IsNotExist(err); gone != wantGone {
+			t.Fatalf("%s gone=%v, want %v", filepath.Base(dir), gone, wantGone)
+		}
+	}
 }

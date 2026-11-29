@@ -8,6 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/tokenstore"
 )
@@ -47,6 +50,7 @@ func (m *Manager) NewLoginProfile(key string) (string, error) {
 		return "", err
 	}
 	if err := deleteKeychainToken(filepath.Join(dir, "credentials.json")); err != nil {
+		_ = os.Remove(dir) // only if still empty
 		return "", fmt.Errorf("clearing an old login for %s: %w", dir, err)
 	}
 	return dir, nil
@@ -134,4 +138,128 @@ func SharedLogins(accounts []Account) [][]int {
 		}
 	}
 	return groups
+}
+
+// DiscardLoginProfile removes a profile folder made by NewLoginProfile whose
+// login did not finish, together with any credential item Freebuff wrote for
+// it. It refuses anything that is not a login-* folder under profiles/.
+func (m *Manager) DiscardLoginProfile(dir string) error {
+	parent := filepath.Clean(filepath.Join(m.Root, "profiles"))
+	if filepath.Dir(filepath.Clean(dir)) != parent || !strings.HasPrefix(filepath.Base(dir), "login-") {
+		return fmt.Errorf("refusing to remove %s: not a login profile", dir)
+	}
+	_ = deleteKeychainToken(filepath.Join(dir, "credentials.json"))
+	return os.RemoveAll(dir)
+}
+
+// ProbeTokenStore checks that the token store this OS uses can delete a
+// missing item, then save, read back and delete one. It uses its own path,
+// never an account's.
+func ProbeTokenStore(root string) error {
+	cred := filepath.Join(root, ".doctor-probe", "credentials.json")
+	if err := deleteKeychainToken(cred); err != nil {
+		return fmt.Errorf("deleting a missing item: %w", err)
+	}
+	if err := setKeychainToken(cred, "freebuff-auth-doctor-probe"); err != nil {
+		return fmt.Errorf("saving: %w", err)
+	}
+	defer func() { _ = deleteKeychainToken(cred) }()
+	if got, ok := getKeychainToken(cred); !ok || got != "freebuff-auth-doctor-probe" {
+		return fmt.Errorf("an item just saved could not be read back")
+	}
+	if err := deleteKeychainToken(cred); err != nil {
+		return fmt.Errorf("deleting: %w", err)
+	}
+	if _, ok := getKeychainToken(cred); ok {
+		return fmt.Errorf("an item just deleted is still there")
+	}
+	return nil
+}
+
+// Leftover is a folder under profiles/ that no account uses.
+type Leftover struct {
+	Dir      string    `json:"dir"`
+	Empty    bool      `json:"empty"`     // holds no files at all
+	HasLogin bool      `json:"has_login"` // holds a credentials.json
+	ModTime  time.Time `json:"mod_time"`
+}
+
+// Leftovers lists the folders under profiles/ that no account points at:
+// failed logins, removed accounts, older logins of a re-added account.
+func (m *Manager) Leftovers(state State) []Leftover {
+	used := map[string]bool{}
+	for _, a := range state.Accounts {
+		used[samePathKey(a.ConfigDir)] = true
+	}
+	entries, err := os.ReadDir(filepath.Join(m.Root, "profiles"))
+	if err != nil {
+		return nil
+	}
+	var out []Leftover
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(m.Root, "profiles", e.Name())
+		if used[samePathKey(dir)] {
+			continue
+		}
+		info, _ := e.Info()
+		lo := Leftover{Dir: dir, Empty: true}
+		if info != nil {
+			lo.ModTime = info.ModTime()
+		}
+		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				lo.Empty = false
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if _, err := os.Stat(filepath.Join(dir, "credentials.json")); err == nil {
+			lo.HasLogin = true
+		}
+		out = append(out, lo)
+	}
+	return out
+}
+
+func samePathKey(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	abs = filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		abs = strings.ToLower(abs)
+	}
+	return abs
+}
+
+// ReloginBackupPath is where relogin keeps the previous login while the new
+// one runs; it only outlives a relogin that was interrupted.
+func ReloginBackupPath(dir string) string {
+	return filepath.Join(dir, "credentials.json.relogin-backup")
+}
+
+// RecoverRelogin finishes an interrupted relogin for one profile: with no
+// credentials.json the backup is put back; when the profile already holds a
+// login of the right account the backup is dropped. It reports what it did
+// ("restored", "dropped") or "" when it left things alone.
+func RecoverRelogin(acc Account) (string, error) {
+	backup := ReloginBackupPath(acc.ConfigDir)
+	if _, err := os.Stat(backup); err != nil {
+		return "", nil
+	}
+	cred := filepath.Join(acc.ConfigDir, "credentials.json")
+	if _, err := os.Stat(cred); errors.Is(err, fs.ErrNotExist) {
+		if err := os.Rename(backup, cred); err != nil {
+			return "", err
+		}
+		return "restored", nil
+	}
+	if verifyProfile(acc) == nil {
+		return "dropped", os.Remove(backup)
+	}
+	return "", nil
 }

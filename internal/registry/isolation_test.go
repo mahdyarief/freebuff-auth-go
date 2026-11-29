@@ -138,3 +138,103 @@ func TestSharedLogins(t *testing.T) {
 		t.Fatalf("groups = %v, want [[0 1 3]]", groups)
 	}
 }
+
+func TestDiscardLoginProfile_OnlyLoginFolders(t *testing.T) {
+	m := isolatedManager(t)
+	dir, err := m.NewLoginProfile("login-y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCreds(t, dir, "u5", "")
+	cred := filepath.Join(dir, "credentials.json")
+	if err := setKeychainToken(cred, "half-done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DiscardLoginProfile(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("the folder must be gone")
+	}
+	if _, ok := getKeychainToken(cred); ok {
+		t.Fatal("the credential item must be gone")
+	}
+	other := filepath.Join(m.Root, "profiles", "3021e928")
+	_ = os.MkdirAll(other, 0o700)
+	if err := m.DiscardLoginProfile(other); err == nil {
+		t.Fatal("must refuse a folder that is not a login profile")
+	}
+	if err := m.DiscardLoginProfile(t.TempDir()); err == nil {
+		t.Fatal("must refuse a folder outside profiles/")
+	}
+}
+
+func TestProbeTokenStore(t *testing.T) {
+	m := isolatedManager(t)
+	if err := ProbeTokenStore(m.Root); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := getKeychainToken(filepath.Join(m.Root, ".doctor-probe", "credentials.json")); ok {
+		t.Fatal("the probe must clean up after itself")
+	}
+}
+
+func TestLeftovers(t *testing.T) {
+	m := isolatedManager(t)
+	used := filepath.Join(m.Root, "profiles", "login-used")
+	writeCreds(t, used, "u6", "t")
+	old := filepath.Join(m.Root, "profiles", "removed-account")
+	writeCreds(t, old, "u7", "t")
+	empty, _ := m.NewLoginProfile("login-failed")
+	_ = os.MkdirAll(filepath.Join(m.Root, "profiles", ".hidden"), 0o700)
+
+	got := m.Leftovers(State{Accounts: []Account{{Key: "k", ConfigDir: used}}})
+	if len(got) != 2 {
+		t.Fatalf("leftovers = %+v", got)
+	}
+	for _, lo := range got {
+		switch lo.Dir {
+		case empty:
+			if !lo.Empty || lo.HasLogin {
+				t.Fatalf("failed login = %+v", lo)
+			}
+		case old:
+			if lo.Empty || !lo.HasLogin {
+				t.Fatalf("removed account = %+v", lo)
+			}
+		default:
+			t.Fatalf("unexpected leftover %s", lo.Dir)
+		}
+	}
+}
+
+func TestRecoverRelogin(t *testing.T) {
+	isolatedManager(t)
+	dir := t.TempDir()
+	acc := Account{Key: "k", UserID: "u8", ConfigDir: dir}
+	writeCreds(t, dir, "u8", "old")
+	// Interrupted after the old login was moved aside.
+	if err := os.Rename(filepath.Join(dir, "credentials.json"), ReloginBackupPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := RecoverRelogin(acc); err != nil || did != "restored" {
+		t.Fatalf("did=%q err=%v", did, err)
+	}
+	if tok, _ := ReadToken(dir); tok != "old" {
+		t.Fatal("the previous login must be back")
+	}
+	// Interrupted after the new login succeeded.
+	writeCreds(t, dir, "u8", "new")
+	if err := os.WriteFile(ReloginBackupPath(dir), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := RecoverRelogin(acc); err != nil || did != "dropped" {
+		t.Fatalf("did=%q err=%v", did, err)
+	}
+	if tok, _ := ReadToken(dir); tok != "new" {
+		t.Fatal("the new login must stay")
+	}
+	if did, _ := RecoverRelogin(acc); did != "" {
+		t.Fatal("nothing to do without a backup")
+	}
+}

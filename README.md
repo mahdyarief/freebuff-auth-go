@@ -316,7 +316,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | Command | What it does |
 |---|---|
 | `current`, `status`, `paths <query>` | The active account; all accounts plus sessions; where files live |
-| `doctor` | Check the binary, registry, profiles, history and the balance API |
+| `doctor [--no-network] [--fix]` | Check everything: Freebuff, the OS credential store (save, read, delete), every account's login and token (online: that the server accepts it), shared logins, interrupted relogins and leftover folders. `--fix` removes empty folders left by failed logins and settles interrupted relogins; folders that hold a login or chats are only reported |
 | `backup list`, `backup restore FILE` | Registry backups (one is taken before every change) |
 | `clean` | Prune old backups, keeping the newest five of each kind |
 | `alias set\|clear\|list` | Low-level alias commands (`rename` is the friendly form) |
