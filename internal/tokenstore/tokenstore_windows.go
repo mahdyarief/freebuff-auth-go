@@ -3,6 +3,7 @@
 package tokenstore
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func (s *wincredStore) Get(credPath string) (string, bool, error) {
 	target := s.credTarget(credPath)
 	cred, err := wincred.GetGenericCredential(target)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if notFound(err) {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("wincred GetGenericCredential: %w", err)
@@ -60,7 +61,7 @@ func (s *wincredStore) Delete(credPath string) error {
 	target := s.credTarget(credPath)
 	cred, err := wincred.GetGenericCredential(target)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if notFound(err) {
 			return nil
 		}
 		return fmt.Errorf("wincred Delete: %w", err)
@@ -68,7 +69,17 @@ func (s *wincredStore) Delete(credPath string) error {
 	if cred == nil {
 		return nil
 	}
-	return cred.Delete()
+	if err := cred.Delete(); err != nil && !notFound(err) {
+		return fmt.Errorf("wincred Delete: %w", err)
+	}
+	return nil
+}
+
+// notFound reports a missing credential item. Credential Manager answers
+// "Element not found" (ERROR_NOT_FOUND, 1168), which os.IsNotExist does not
+// recognise.
+func notFound(err error) bool {
+	return errors.Is(err, wincred.ErrElementNotFound) || os.IsNotExist(err)
 }
 
 // Stub types for Windows build (defined in unix file on Unix)
