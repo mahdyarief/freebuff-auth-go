@@ -8,3 +8,5 @@ node_modules/
 *.out
 coverage.*
 .env
+.trail/cache/
+MEMORY.md

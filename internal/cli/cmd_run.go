@@ -102,9 +102,19 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 	}
 
 	if syncLive {
+		// The active account owns the live device: adopt its key before the
+		// sync so switching does not mint a new device on every run.
+		if err := mgr.AdoptLiveDeviceKey(acc.ConfigDir); err != nil {
+			return fmt.Errorf("adopting the live device key: %w", err)
+		}
 		if err := mgr.SyncAccountToLive(*acc); err != nil {
 			return fmt.Errorf("syncing to live: %w", err)
 		}
+	}
+	// Each account runs with its own device identity so `run -a` never
+	// presents another account's device to the server.
+	if err := mgr.EnsureDeviceKey(acc.ConfigDir); err != nil {
+		return fmt.Errorf("preparing the device key: %w", err)
 	}
 
 	// Shared history: pull chats in and freshen foreign traces before starting.

@@ -423,6 +423,13 @@ junction on Windows), then merges `message-history.json` (capped at 1000
 entries). Only those two things are shared: `credentials.json`,
 `device-key.json`, `settings.json` and `analytics-id.json` stay per account.
 
+`run -a` guarantees each account a unique `device-key.json`: if an account's
+profile has none, freebuff-auth generates a fresh Ed25519 device identity there
+before launching Freebuff, so one account never presents another's device. The
+active account adopts the live profile's key instead, so switching does not mint
+a new device each run. An existing key is never replaced; delete
+`profiles/<id>/device-key.json` to rotate one.
+
 Because chats are shared, resuming another account's chat means the Freebuff
 server sees that prompt under the current account. That is the trade-off you opt
 into. To limit correlation, freebuff-auth strips `traceSessionId` from chats

@@ -192,6 +192,7 @@ type report struct {
 	ChatID         string   `json:"chat_id"`
 	HadCredentials bool     `json:"had_credentials"`
 	TraceSessionID *string  `json:"trace_session_id"`
+	DeviceKey      string   `json:"device_key"`
 }
 
 // J2: login through the fake Freebuff registers an isolated, active account.
@@ -325,6 +326,18 @@ func TestJ4_J5_ParallelRunsAndSwitch(t *testing.T) {
 	}
 	if len(seen) != 2 {
 		t.Fatalf("both runs used the same config dir: %+v", reports)
+	}
+
+	// -- each run presented a distinct device identity.
+	devices := map[string]bool{}
+	for _, r := range reports {
+		if r.DeviceKey == "" {
+			t.Fatalf("run used a profile with no device key: %+v", r)
+		}
+		devices[r.DeviceKey] = true
+	}
+	if len(devices) != 2 {
+		t.Fatalf("run -a shared one device across accounts, keys=%v", devices)
 	}
 
 	// -- run -a must not change active/previous or the registry bytes.

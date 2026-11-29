@@ -109,6 +109,10 @@ type Report struct {
 	// HadCredentials is set by login when the profile already held a
 	// credentials.json before logging in (a fresh login profile must not).
 	HadCredentials bool `json:"had_credentials,omitempty"`
+	// DeviceKey is the profile's device public key at launch, empty when the
+	// profile has no device-key.json. Lets tests confirm each account ran with
+	// a unique device.
+	DeviceKey string `json:"device_key,omitempty"`
 }
 
 var loginFoundCredentials bool
@@ -439,6 +443,7 @@ func writeReport(cfg Config, args []string, code int, chatDir string, trace *str
 		ChatID:         chatID,
 		TraceSessionID: trace,
 		HadCredentials: loginFoundCredentials,
+		DeviceKey:      devicePublicKey(cfg.ConfigDir),
 	}
 	path := filepath.Join(cfg.ReportDir, strconv.Itoa(os.Getpid())+".json")
 	return writeJSON(path, report, 0o600)
@@ -460,6 +465,18 @@ func userIDFromCredentials(configDir string) string {
 		return root.Default.ID
 	}
 	return root.Default.UserID
+}
+
+// devicePublicKey reads the profile's device public key, so tests can prove
+// each account ran with its own device identity.
+func devicePublicKey(configDir string) string {
+	var k struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := readJSON(filepath.Join(configDir, "device-key.json"), &k); err != nil {
+		return ""
+	}
+	return k.PublicKey
 }
 
 func chatIDAt(t time.Time) string {
