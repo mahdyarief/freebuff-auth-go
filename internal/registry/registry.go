@@ -312,10 +312,19 @@ func setKeychainToken(credPath, token string) error {
 	return nil
 }
 
+// profileToken returns the token Freebuff itself would use for credPath: the
+// authToken in the file when there is one, otherwise the OS credential item
+// (Freebuff's tokenStore "keychain"). The order matters: Freebuff reads the
+// file first, so a stale credential item must not win over it.
 func profileToken(credPath string) (string, bool) {
-	if tok, ok := getKeychainToken(credPath); ok {
+	if tok, ok := fileToken(credPath); ok {
 		return tok, true
 	}
+	return getKeychainToken(credPath)
+}
+
+// fileToken reads default.authToken from a credentials.json.
+func fileToken(credPath string) (string, bool) {
 	content, err := os.ReadFile(credPath)
 	if err != nil {
 		return "", false

@@ -2,52 +2,7 @@ package registry
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 )
-
-// SnapshotOriginal creates a snapshot of the original directory with a given key
-func (m *Manager) SnapshotOriginal(key string) (string, error) {
-	dir := filepath.Join(m.Root, "profiles", key)
-	if err := privateDir(dir); err != nil {
-		return "", err
-	}
-
-	// Copy credentials.json if exists
-	srcCred := filepath.Join(m.OriginalDir, "credentials.json")
-	dstCred := filepath.Join(dir, "credentials.json")
-	if data, err := os.ReadFile(srcCred); err == nil {
-		if err := writeSecureFile(dstCred, data); err != nil {
-			return "", err
-		}
-		// Also set in keychain if token exists
-		if tok, ok := profileToken(srcCred); ok {
-			_ = setKeychainToken(dstCred, tok)
-		}
-	}
-
-	// Copy settings.json if exists
-	_ = copyIfExists(filepath.Join(m.OriginalDir, "settings.json"),
-		filepath.Join(dir, "settings.json"))
-
-	// Copy analytics-id.json if exists
-	_ = copyIfExists(filepath.Join(m.OriginalDir, "analytics-id.json"),
-		filepath.Join(dir, "analytics-id.json"))
-
-	return dir, nil
-}
-
-// ProfileDirForImport is an alias for SnapshotOriginal for clarity
-func (m *Manager) ProfileDirForImport(sourceDir string) (string, error) {
-	// Generate a key from the source directory
-	base := filepath.Base(sourceDir)
-	if base == "" || base == "." {
-		base = "import"
-	}
-	// Sanitize key
-	key := sanitizeKey(base)
-	return m.SnapshotOriginal(key)
-}
 
 func sanitizeKey(name string) string {
 	// Simple sanitize: remove problematic characters

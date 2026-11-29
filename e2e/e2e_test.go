@@ -168,6 +168,7 @@ type report struct {
 	Args           []string `json:"args"`
 	ExitCode       int      `json:"exit_code"`
 	ChatID         string   `json:"chat_id"`
+	HadCredentials bool     `json:"had_credentials"`
 	TraceSessionID *string  `json:"trace_session_id"`
 }
 

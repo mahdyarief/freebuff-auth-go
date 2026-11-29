@@ -162,6 +162,12 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 		bal = runBalanceInfo(mgr, *acc)
 	}
 	printRunBanner(*acc, binaryPath, freebuffArgs, bal)
+	if st, err := mgr.List(); err == nil {
+		if others := sharedLoginOf(&st, acc.Key); len(others) > 0 {
+			ui.Err.Warn("This account shares its login with %s, so Freebuff signs in as one account for all of them. Fix: freebuff-auth relogin %d",
+				joinNums(others), AccountNumber(&st, acc.Key))
+		}
+	}
 
 	// Watch the chats while Freebuff runs: a branch another session overwrites
 	// (picked inside the TUI, or by a plain `freebuff`) is kept as a fork.

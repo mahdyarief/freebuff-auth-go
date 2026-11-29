@@ -282,7 +282,8 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | Command | What it does |
 |---|---|
 | `list` (`ls`) `[--active] [--no-credits] [--refresh]` | Accounts with Bucks and running sessions |
-| `login [--alias NAME]` | Run `freebuff login` in a fresh, isolated profile and register it |
+| `login [--alias NAME]` | Run `freebuff login` in a fresh, empty profile and register it |
+| `relogin <query>` | Log an account in again in its own profile (keeps its chats); fixes accounts that share one login |
 | `add [DIR] [--alias NAME]` | Register an existing profile (default: the live Freebuff dir) |
 | `import DIR [--alias NAME]` | Copy a profile into freebuff-auth and register the copy |
 | `rename <query> NAME`, `rename <query> --clear` | Set or clear the display name |
@@ -524,6 +525,7 @@ are never renamed, because the keychain item is keyed by the absolute
 
 | Symptom | Fix |
 |---|---|
+| `Accounts #1, #2 use the same login` | Those profiles hold one token, so Freebuff signs them in as one account and they show one balance. Run `freebuff-auth relogin 2` (and so on) and sign in with that account's own email. Close that account's Freebuff session first. |
 | `the Freebuff CLI is not installed` | `freebuff-auth setup` (or `npm install -g freebuff`), or point `FREEBUFF_BIN` at it |
 | `FREEBUFF_BIN points at … which does not exist` | Fix the path, or unset `FREEBUFF_BIN` to use the one on `PATH` |
 | `npm finished, but freebuff is still not on PATH` | Open a new terminal; check that `npm prefix -g` (its `bin` on macOS/Linux) is on `PATH` |

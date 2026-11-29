@@ -120,6 +120,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdUpdate(mgr)
 	case "setup":
 		return a.cmdSetup(mgr)
+	case "relogin":
+		return a.cmdRelogin(mgr)
 	default:
 		return fmt.Errorf("unknown command: %s", a.args[0])
 	}

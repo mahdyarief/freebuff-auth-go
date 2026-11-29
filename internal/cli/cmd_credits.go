@@ -181,6 +181,9 @@ func (a *App) cmdCredits(mgr *registry.Manager) error {
 				"display": credits.Format(row.Entry.Snapshot, row.Status),
 				"minutes": minutesOrNil(row),
 				"credits": row.Entry.Snapshot,
+				// Other account numbers signed in with the same login: their
+				// balances are one balance.
+				"shares_login_with": sharedLoginOf(&state, row.Account.Key),
 			})
 		}
 		if err := a.jsonOutput(true, map[string]interface{}{"accounts": out}); err != nil {
@@ -193,6 +196,7 @@ func (a *App) cmdCredits(mgr *registry.Manager) error {
 			}
 			printBalance(ui.Out, row)
 		}
+		warnSharedLogins(ui.Out, &state)
 	}
 
 	// A total network outage is a real failure; individual accounts are not.

@@ -7,6 +7,7 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/backup"
@@ -70,6 +71,19 @@ func (a *App) cmdDoctor(mgr *registry.Manager) error {
 		})
 	} else {
 		checks = append(checks, check{Name: "profiles", OK: true})
+	}
+
+	// Every account must hold its own login; a copied token makes Freebuff sign
+	// several accounts in as one.
+	if groups := sharedLoginGroups(&state); len(groups) > 0 {
+		var parts []string
+		for _, g := range groups {
+			parts = append(parts, joinNums(g))
+		}
+		checks = append(checks, check{Name: "logins", Detail: "accounts " + strings.Join(parts, "; ") +
+			" share one login; run freebuff-auth relogin <number> for each but the first"})
+	} else {
+		checks = append(checks, check{Name: "logins", OK: true, Detail: "every account has its own login"})
 	}
 
 	// Stale run records are cleaned here too.

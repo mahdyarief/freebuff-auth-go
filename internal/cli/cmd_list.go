@@ -138,6 +138,7 @@ func (a *App) printAccountList(mgr *registry.Manager, state *registry.State, row
 	if bucks == nil && !noCredits {
 		s.Printf("  %s\n", s.Dim("Bucks are off (config credits.in_list=false)."))
 	}
+	warnSharedLogins(s, state)
 	s.Println()
 	s.Hints(
 		[2]string{"freebuff-auth run -a <name>", "run any account, in parallel"},
@@ -217,8 +218,9 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		return err
 	}
 
-	// Log in inside a fresh, isolated profile so the live dir is untouched.
-	loginDir, err := mgr.SnapshotOriginal("login-" + strconv.FormatInt(time.Now().UnixNano(), 36))
+	// Log in inside a fresh, empty profile. Nothing is copied from the live
+	// profile: a copied token would make this account sign in as the live one.
+	loginDir, err := mgr.NewLoginProfile("login-" + strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err != nil {
 		return fmt.Errorf("creating login profile: %w", err)
 	}
@@ -252,6 +254,7 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		}
 
 		ui.Out.Success("Logged in as %s", who(ui.Out, acc))
+		warnSharedLogins(ui.Out, state)
 		ui.Out.Hints(
 			[2]string{"freebuff-auth run -a " + accountLabel(acc), "start Freebuff with it"},
 			[2]string{"freebuff-auth switch " + accountLabel(acc), "make it the default"},
@@ -279,8 +282,8 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 		return fmt.Errorf("no valid credentials.json found in %s", profileDir)
 	}
 
-	// Import: copy profile to managed directory
-	importDir, err := mgr.SnapshotOriginal("import-" + profile.ID[:8])
+	// Import: copy that profile (with its own token) to a managed directory.
+	importDir, err := mgr.CopyProfile(profileDir, "import-"+profile.ID[:8])
 	if err != nil {
 		return fmt.Errorf("creating import directory: %w", err)
 	}

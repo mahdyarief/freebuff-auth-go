@@ -106,7 +106,12 @@ type Report struct {
 	ExitCode       int      `json:"exit_code"`
 	ChatID         string   `json:"chat_id,omitempty"`
 	TraceSessionID *string  `json:"trace_session_id,omitempty"`
+	// HadCredentials is set by login when the profile already held a
+	// credentials.json before logging in (a fresh login profile must not).
+	HadCredentials bool `json:"had_credentials,omitempty"`
 }
+
+var loginFoundCredentials bool
 
 // Main runs the fake CLI and returns the process exit code. Exactly one report
 // is written per invocation, carrying whatever chat the run resolved.
@@ -171,6 +176,9 @@ func dispatch(args []string, cfg Config, stdout, stderr io.Writer) (code int, ch
 
 // login writes credentials.json for the configured identity.
 func login(cfg Config) error {
+	if _, err := os.Stat(filepath.Join(cfg.ConfigDir, "credentials.json")); err == nil {
+		loginFoundCredentials = true
+	}
 	creds := map[string]any{
 		"default": map[string]any{
 			"id":              cfg.UserID,
@@ -417,6 +425,7 @@ func writeReport(cfg Config, args []string, code int, chatDir string, trace *str
 		ExitCode:       code,
 		ChatID:         chatID,
 		TraceSessionID: trace,
+		HadCredentials: loginFoundCredentials,
 	}
 	path := filepath.Join(cfg.ReportDir, strconv.Itoa(os.Getpid())+".json")
 	return writeJSON(path, report, 0o600)
