@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/testutil/fakeapi"
 )
 
@@ -127,7 +128,28 @@ func (e *env) addProfile(userID, alias string) {
 	if err := os.WriteFile(filepath.Join(dir, "credentials.json"), []byte(creds), 0o600); err != nil {
 		e.t.Fatal(err)
 	}
-	e.mustRun("add", dir, "--alias", alias)
+	e.register(dir, alias)
+}
+
+// register puts the profile in dir into the registry in place (there is no
+// CLI command for that since 0.1.7; login and import create their own
+// folders). It runs in-process against the sandboxed FREEBUFF_AUTH_HOME.
+func (e *env) register(dir, alias string) {
+	e.t.Helper()
+	mgr, err := registry.FromEnv()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	prof, err := registry.ReadProfile(dir)
+	if err != nil || prof == nil {
+		e.t.Fatalf("reading %s: %v", dir, err)
+	}
+	if err := mgr.Edit(func(st *registry.State) error {
+		_, err := registry.Register(st, *prof, dir, false, alias)
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *env) registryHash() string {

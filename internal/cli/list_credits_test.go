@@ -24,7 +24,7 @@ func setupCreditsAccounts(t *testing.T, tokens map[string]float64) (*fakeapi.Ser
 	for token, balance := range tokens {
 		profile := filepath.Join(root, "profiles", "p"+token)
 		addProfile(t, profile, "user-"+token, token)
-		if err := Run([]string{"add", profile, "--alias", token}); err != nil {
+		if err := registerForTest(profile, "--alias", token); err != nil {
 			t.Fatalf("add %s: %v", token, err)
 		}
 		srv.SetBalance(token, balance)
@@ -131,7 +131,7 @@ func TestList_AuthFailureShowsMarker(t *testing.T) {
 
 	profile := filepath.Join(root, "profiles", "p1")
 	addProfile(t, profile, "user-1", "unknown-token")
-	if err := Run([]string{"add", profile}); err != nil {
+	if err := registerForTest(profile); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 

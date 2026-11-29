@@ -155,7 +155,7 @@ func (a *App) cmdDoctor(mgr *registry.Manager) error {
 			}
 		}
 		checks = append(checks, check{Name: "unused-profiles", OK: true,
-			Detail: fmt.Sprintf("%s no account uses (%d still signed in); kept, they may hold chats. Re-add one with freebuff-auth add <folder>",
+			Detail: fmt.Sprintf("%s no account uses (%d still signed in); kept, they may hold chats. Bring one back with freebuff-auth import <folder>",
 				plural(len(kept), "folder", "folders"), withLogin)})
 	}
 

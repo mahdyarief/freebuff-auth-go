@@ -30,7 +30,7 @@ func TestCredits_ShowsBalanceFromFakeAPI(t *testing.T) {
 
 	profile := filepath.Join(root, "profiles", "p1")
 	addProfile(t, profile, "user-1", "fake-token-1")
-	if err := Run([]string{"add", profile, "--alias", "work"}); err != nil {
+	if err := registerForTest(profile, "--alias", "work"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 
@@ -58,7 +58,7 @@ func TestCredits_401ShowsAuthStatus(t *testing.T) {
 
 	profile := filepath.Join(root, "profiles", "p1")
 	addProfile(t, profile, "user-1", "unknown-token")
-	if err := Run([]string{"add", profile}); err != nil {
+	if err := registerForTest(profile); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 
@@ -78,7 +78,7 @@ func TestCredits_NetworkFailureReportsError(t *testing.T) {
 
 	profile := filepath.Join(root, "profiles", "p1")
 	addProfile(t, profile, "user-1", "fake-token-1")
-	if err := Run([]string{"add", profile}); err != nil {
+	if err := registerForTest(profile); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 
@@ -103,7 +103,7 @@ func TestCredits_CacheServesStaleValueOffline(t *testing.T) {
 
 	profile := filepath.Join(root, "profiles", "p1")
 	addProfile(t, profile, "user-1", "fake-token-1")
-	if err := Run([]string{"add", profile}); err != nil {
+	if err := registerForTest(profile); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 

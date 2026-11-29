@@ -76,7 +76,7 @@ func hintsFor(err error, cmd string) [][2]string {
 	case strings.Contains(msg, "no accounts registered"):
 		return [][2]string{
 			{"freebuff-auth login", "log in your first account"},
-			{"freebuff-auth add", "or register the profile Freebuff already uses"},
+			{"freebuff-auth import <freebuff-dir>", "or copy in a profile you already logged in with"},
 		}
 	case strings.Contains(msg, "no active account"):
 		return [][2]string{{"freebuff-auth switch", "pick an account"}}

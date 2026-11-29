@@ -56,7 +56,7 @@ func TestAdd_AcceptsAliasFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Run([]string{"add", profile, "--alias", "work"}); err != nil {
+	if err := registerForTest(profile, "--alias", "work"); err != nil {
 		t.Fatalf("add --alias: %v", err)
 	}
 
@@ -69,21 +69,12 @@ func TestAdd_AcceptsAliasFlag(t *testing.T) {
 	}
 }
 
-func TestAdd_NoDirectoryUsesLiveProfile(t *testing.T) {
-	root, cleanup := setupTestEnvWithAccounts(t, 0)
+// `add` was removed in 0.1.7 (login and import cover it).
+func TestAdd_IsGone(t *testing.T) {
+	_, cleanup := setupTestEnvWithAccounts(t, 0)
 	defer cleanup()
-
-	creds := `{"default":{"id":"uid-live","email":"live@test.com","fingerprintId":"fpl","fingerprintHash":"fhl","authToken":"tok-l","tokenStore":"file"}}`
-	if err := os.WriteFile(filepath.Join(root, "credentials.json"), []byte(creds), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := Run([]string{"add"}); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	state := readAccState(t, root)
-	if len(state.Accounts) != 1 || state.Accounts[0].UserID != "uid-live" {
-		t.Fatalf("expected live profile registered, got %+v", state.Accounts)
+	if err := Run([]string{"add"}); err == nil {
+		t.Fatal("add must be an unknown command")
 	}
 }
 

@@ -139,6 +139,6 @@ func (a *App) cmdRemove(mgr *registry.Manager) error {
 		})
 	}
 	ui.Out.Success("Removed %s", who(ui.Out, acc))
-	ui.Out.Printf("  %s\n", ui.Out.Dim("Profile kept at "+acc.ConfigDir+" (re-add with: freebuff-auth add <dir>)"))
+	ui.Out.Printf("  %s\n", ui.Out.Dim("Profile kept at "+acc.ConfigDir+" (bring it back with: freebuff-auth import <dir>)"))
 	return nil
 }

@@ -76,8 +76,6 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 	switch a.args[0] {
 	case "ls", "list":
 		return a.cmdList(mgr)
-	case "add":
-		return a.cmdAdd(mgr)
 	case "login":
 		return a.cmdLogin(mgr)
 	case "import":

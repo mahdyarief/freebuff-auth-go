@@ -43,7 +43,7 @@ func (a *App) cmdList(mgr *registry.Manager) error {
 		s.Printf("%s\n\n", s.Dim("No accounts registered yet."))
 		s.Hints(
 			[2]string{"freebuff-auth login --alias work", "log in a new account"},
-			[2]string{"freebuff-auth add", "or register the profile Freebuff already uses"},
+			[2]string{"freebuff-auth import <freebuff-dir>", "or copy in a profile you already logged in with"},
 		)
 		return nil
 	}
@@ -144,51 +144,6 @@ func (a *App) printAccountList(mgr *registry.Manager, state *registry.State, row
 		[2]string{"freebuff-auth run -a <name>", "run any account, in parallel"},
 		[2]string{"freebuff-switch", "pick and switch interactively"},
 	)
-}
-
-func (a *App) cmdAdd(mgr *registry.Manager) error {
-	positionals, alias, err := splitAlias(a.args[1:])
-	if err != nil {
-		return err
-	}
-	if len(positionals) > 1 {
-		return fmt.Errorf("usage: freebuff-auth add [<profile-dir>] [--alias NAME]")
-	}
-
-	// With no directory argument the default live profile is registered.
-	profileDir := mgr.OriginalDir
-	if len(positionals) == 1 {
-		profileDir = positionals[0]
-	}
-
-	profile, err := registry.ReadProfile(profileDir)
-	if err != nil {
-		return fmt.Errorf("reading profile: %w", err)
-	}
-	if profile == nil {
-		return fmt.Errorf("no valid credentials.json found in %s", profileDir)
-	}
-
-	return mgr.Edit(func(state *registry.State) error {
-		acc, err := registry.Register(state, *profile, profileDir, false, alias)
-		if err != nil {
-			return err
-		}
-		// Shared history: a new account inherits existing chats.
-		if err := historyAdoptProfile(mgr, acc); err != nil {
-			return err
-		}
-
-		if a.jsonMode {
-			return a.jsonOutput(true, map[string]interface{}{
-				"account": acc,
-			})
-		}
-
-		ui.Out.Success("Added %s", who(ui.Out, acc))
-		ui.Out.KV([2]string{"Profile", acc.ConfigDir}, [2]string{"User id", acc.UserID})
-		return nil
-	})
 }
 
 func (a *App) cmdLogin(mgr *registry.Manager) error {

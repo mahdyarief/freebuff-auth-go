@@ -63,7 +63,7 @@ func TestHistory_EnableThenDisable(t *testing.T) {
 	p1 := makeChatProfile(t, root, "one", "chat-1")
 	p2 := makeChatProfile(t, root, "two", "chat-2")
 	for _, dir := range []string{p1, p2} {
-		if err := Run([]string{"add", dir}); err != nil {
+		if err := registerForTest(dir); err != nil {
 			t.Fatalf("add: %v", err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestHistory_DoctorReportsUnlinkedProfile(t *testing.T) {
 	defer cleanup()
 
 	p1 := makeChatProfile(t, root, "one", "chat-1")
-	if err := Run([]string{"add", p1}); err != nil {
+	if err := registerForTest(p1); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	if err := Run([]string{"history", "enable", "--yes"}); err != nil {
@@ -170,7 +170,7 @@ func TestHistory_NewAccountInheritsChats(t *testing.T) {
 	defer cleanup()
 
 	p1 := makeChatProfile(t, root, "one", "chat-1")
-	if err := Run([]string{"add", p1}); err != nil {
+	if err := registerForTest(p1); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	if err := Run([]string{"history", "enable", "--yes"}); err != nil {
@@ -179,7 +179,7 @@ func TestHistory_NewAccountInheritsChats(t *testing.T) {
 
 	// A third account registered after enable must see chat-1.
 	p3 := makeChatProfile(t, root, "three", "chat-3")
-	if err := Run([]string{"add", p3}); err != nil {
+	if err := registerForTest(p3); err != nil {
 		t.Fatalf("add third: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(p3, "projects", "proj", "chats", "chat-1")); err != nil {

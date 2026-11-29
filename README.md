@@ -184,8 +184,10 @@ freebuff-auth run -a work              # Freebuff as "work" in this terminal
 freebuff-auth run -a personal          # …and as "personal" in another one
 ```
 
-Already logged in with plain `freebuff`? Register that profile as-is with
-`freebuff-auth add --alias main`.
+Already logged in with plain `freebuff`? Copy that profile in with
+`freebuff-auth import ~/.config/manicode --alias main` (Windows:
+`%USERPROFILE%\.config\manicode`). It is copied, so a later plain
+`freebuff login` in that folder cannot change the account underneath.
 
 `freebuff-auth usage` prints this walkthrough in the terminal.
 
