@@ -290,21 +290,34 @@ func newMessage(variant, content string) Message {
 
 // checkpoints rewrites the chat from memory cfg.Checkpoints times, adding an
 // AI message each time, exactly as Freebuff's saveChatState does: whatever
-// another process wrote in between is overwritten.
+// another process wrote in between is overwritten. Like saveChatState, a
+// failed save is logged and the run goes on (on Windows a rename over a file
+// another process is reading fails); the next save rewrites everything, and
+// Freebuff saves once more on exit, as the last line here does.
 func checkpoints(cfg Config, dir string, runState any, messages []Message) error {
+	if cfg.Checkpoints == 0 {
+		return nil
+	}
 	for i := 1; i <= cfg.Checkpoints; i++ {
 		if cfg.CheckpointEvery > 0 {
 			time.Sleep(cfg.CheckpointEvery)
 		}
 		messages = append(messages, newMessage("ai", fmt.Sprintf("reply %d from pid %d", i, os.Getpid())))
-		if err := writeJSON(filepath.Join(dir, "run-state.json"), runState, 0o600); err != nil {
-			return err
-		}
-		if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
-			return err
-		}
+		saveChatState(dir, runState, messages)
 	}
+	saveChatState(dir, runState, messages) // the exit handler's save
 	return nil
+}
+
+// saveChatState mirrors Freebuff's: errors are logged, never fatal.
+func saveChatState(dir string, runState any, messages []Message) {
+	if err := writeJSON(filepath.Join(dir, "run-state.json"), runState, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "fakefreebuff: Failed to save chat state:", err)
+		return
+	}
+	if err := writeJSON(filepath.Join(dir, "chat-messages.json"), messages, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "fakefreebuff: Failed to save chat state:", err)
+	}
 }
 
 // continueChat resumes an existing chat, appending a message, and returns the

@@ -1027,7 +1027,7 @@ func (l Layout) byokProblems() []Problem {
 }
 
 func readJSON(path string, v any) error {
-	data, err := os.ReadFile(path)
+	data, err := fsx.ReadShared(path)
 	if err != nil {
 		return err
 	}

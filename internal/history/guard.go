@@ -135,7 +135,7 @@ type ForkResult struct {
 func (l Layout) ForkChat(chatsDir, src string, opts ForkOptions) (ForkResult, error) {
 	messages := opts.Messages
 	if messages == nil {
-		data, err := os.ReadFile(filepath.Join(src, "chat-messages.json"))
+		data, err := fsx.ReadShared(filepath.Join(src, "chat-messages.json"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return ForkResult{}, err
 		}
@@ -231,7 +231,7 @@ func writeForkFiles(dir, src string, messages, runState []byte, fresh bool) erro
 		}
 	}
 	if runState == nil {
-		data, err := os.ReadFile(filepath.Join(src, "run-state.json"))
+		data, err := fsx.ReadShared(filepath.Join(src, "run-state.json"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -248,7 +248,7 @@ func writeForkFiles(dir, src string, messages, runState []byte, fresh bool) erro
 		}
 	}
 	if fresh {
-		if title, err := os.ReadFile(filepath.Join(src, "chat-title.txt")); err == nil {
+		if title, err := fsx.ReadShared(filepath.Join(src, "chat-title.txt")); err == nil {
 			if err := fsx.AtomicWrite(filepath.Join(dir, "chat-title.txt"), title); err != nil {
 				return err
 			}
@@ -450,14 +450,14 @@ func (g *Guard) snapshot(dir string) (chatSnap, bool) {
 		}
 		return chatSnap{}, false
 	}
-	messages, err := os.ReadFile(filepath.Join(dir, "chat-messages.json"))
+	messages, err := fsx.ReadShared(filepath.Join(dir, "chat-messages.json"))
 	if err != nil {
 		return chatSnap{}, false
 	}
 	if _, err := parseMessages(messages); err != nil {
 		return chatSnap{}, false // mid-write or damaged; try again next poll
 	}
-	runState, _ := os.ReadFile(filepath.Join(dir, "run-state.json"))
+	runState, _ := fsx.ReadShared(filepath.Join(dir, "run-state.json"))
 	s := chatSnap{messages: messages, runState: runState}
 	g.snaps[dir] = s
 	return s, true
@@ -502,7 +502,7 @@ func (g *Guard) Poll() {
 
 func (g *Guard) recordFork(dir string, res ForkResult) {
 	title := ""
-	if data, err := os.ReadFile(filepath.Join(dir, "chat-title.txt")); err == nil {
+	if data, err := fsx.ReadShared(filepath.Join(dir, "chat-title.txt")); err == nil {
 		title = strings.TrimSpace(string(data))
 	}
 	for i, f := range g.forks {
@@ -550,7 +550,7 @@ func (l Layout) ConflictList() ([]ConflictEntry, error) {
 		if info, err := os.Stat(e.Path); err == nil && info.IsDir() {
 			e.Exists = true
 		}
-		if data, err := os.ReadFile(filepath.Join(e.Path, "chat-title.txt")); err == nil {
+		if data, err := fsx.ReadShared(filepath.Join(e.Path, "chat-title.txt")); err == nil {
 			e.Title = strings.TrimSpace(string(data))
 		}
 		out = append(out, e)

@@ -69,7 +69,7 @@ func AtomicWrite(path string, content []byte) error {
 
 // CopyVerify copies src to dst and verifies the content matches.
 func CopyVerify(src, dst string) error {
-	data, err := os.ReadFile(src)
+	data, err := ReadShared(src)
 	if err != nil {
 		return err
 	}

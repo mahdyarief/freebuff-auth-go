@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/mahdyarief/freebuff-auth-go/internal/fsx"
 )
 
 // Conflict is one entry of shared/conflicts.json: a fork chat holding a losing
@@ -52,14 +54,14 @@ func (l Layout) ReadConflicts() (map[string]Conflict, error) {
 // prefix of the same conversation), nothing was lost and nothing is kept.
 // Otherwise the loser becomes a fork chat beside the winner.
 func (l Layout) keepLoser(project, loser, winner string) error {
-	lost, err := os.ReadFile(filepath.Join(loser, "chat-messages.json"))
+	lost, err := fsx.ReadShared(filepath.Join(loser, "chat-messages.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // no transcript, nothing a user could lose
 	}
 	if err != nil {
 		return err
 	}
-	won, err := os.ReadFile(filepath.Join(winner, "chat-messages.json"))
+	won, err := fsx.ReadShared(filepath.Join(winner, "chat-messages.json"))
 	if err == nil {
 		if prefix, perr := messagesPrefix(lost, won); perr == nil && prefix {
 			return nil
@@ -146,7 +148,7 @@ func (l Layout) legacyConflictProblems(fix bool) ([]Problem, error) {
 		if !fix || project == "" {
 			continue
 		}
-		messages, err := os.ReadFile(filepath.Join(dir, "chat-messages.json"))
+		messages, err := fsx.ReadShared(filepath.Join(dir, "chat-messages.json"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return problems, err
 		}
