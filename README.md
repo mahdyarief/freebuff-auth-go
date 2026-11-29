@@ -287,7 +287,8 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | `login [--alias NAME]` | Run `freebuff login` in a fresh, empty profile and register it |
 | `relogin <query>` | Log an account in again in its own profile (keeps its chats); fixes accounts that share one login |
 | `add [DIR] [--alias NAME]` | Register an existing profile (default: the live Freebuff dir) |
-| `import DIR [--alias NAME]` | Copy a profile into freebuff-auth and register the copy |
+| `import DIR [--alias NAME]` | Copy a profile (login, settings, chats, prompt history) into freebuff-auth and register the copy |
+| `export <query> DIR [--chats]` | Write an account as a Freebuff profile folder to `import` on another computer. The token is in its `credentials.json`, so treat the folder like a password. `--chats` adds chats and prompt history; device files stay behind |
 | `rename <query> NAME`, `rename <query> --clear` | Set or clear the display name |
 | `remove` (`rm`) `<query> --yes [--force]` | Forget an account; its files are kept |
 

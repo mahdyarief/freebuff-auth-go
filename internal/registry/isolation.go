@@ -57,7 +57,8 @@ func (m *Manager) NewLoginProfile(key string) (string, error) {
 }
 
 // CopyProfile copies the profile in src (credentials and its own token,
-// settings) into a managed folder.
+// settings, chats and prompt history) into a managed folder. Device-bound
+// files (device-key.json, analytics-id.json) are not copied.
 func (m *Manager) CopyProfile(src, key string) (string, error) {
 	dir := filepath.Join(m.Root, "profiles", key)
 	if err := privateDir(dir); err != nil {
@@ -83,6 +84,12 @@ func (m *Manager) CopyProfile(src, key string) (string, error) {
 		_ = deleteKeychainToken(dstCred)
 	}
 	_ = copyIfExists(filepath.Join(src, "settings.json"), filepath.Join(dir, "settings.json"))
+	if err := copyIfExists(filepath.Join(src, "message-history.json"), filepath.Join(dir, "message-history.json")); err != nil {
+		return "", err
+	}
+	if _, err := copyTree(filepath.Join(src, "projects"), filepath.Join(dir, "projects"), 0); err != nil {
+		return "", fmt.Errorf("copying chats: %w", err)
+	}
 	return dir, nil
 }
 

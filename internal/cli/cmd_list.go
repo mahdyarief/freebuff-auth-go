@@ -247,7 +247,7 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 	}
 
 	// Import: copy that profile (with its own token) to a managed directory.
-	importDir, err := mgr.CopyProfile(profileDir, "import-"+profile.ID[:8])
+	importDir, err := mgr.CopyProfile(profileDir, "import-"+strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err != nil {
 		return fmt.Errorf("creating import directory: %w", err)
 	}

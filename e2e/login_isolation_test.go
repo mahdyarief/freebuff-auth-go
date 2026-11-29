@@ -208,3 +208,55 @@ func TestDoctor_ChecksAndFixes(t *testing.T) {
 		}
 	}
 }
+
+// export then import on "another computer" (a fresh environment) brings the
+// same account, with its own login.
+func TestExport_ImportRoundTrip(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "moved")
+	{
+		e := newEnv(t)
+		e.addProfile("user-a", "a")
+		got := e.mustRun("export", "a", out)
+		if !strings.Contains(got, "holds this account's login token") || !strings.Contains(got, "freebuff-auth import "+out) {
+			t.Fatalf("export output:\n%s", got)
+		}
+		if again, err := e.run("export", "a", out); err == nil || !strings.Contains(again, "not empty") {
+			t.Fatalf("a second export into the same folder must be refused:\n%s", again)
+		}
+	}
+	e := newEnv(t)
+	e.mustRun("import", out, "--alias", "moved")
+	list := e.mustRun("list", "--no-credits")
+	if !strings.Contains(list, "user-a@test.com") || strings.Contains(list, "same login") {
+		t.Fatalf("imported account:\n%s", list)
+	}
+}
+
+// export --chats carries the chats through import.
+func TestExport_ChatsSurviveImport(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "moved")
+	{
+		e := newEnv(t)
+		e.addProfile("user-a", "a")
+		if o, err := e.runAs("a", "user-a", "first chat"); err != nil {
+			t.Fatalf("%v\n%s", err, o)
+		}
+		if got := e.mustRun("export", "a", out, "--chats"); !strings.Contains(got, "1 chat") {
+			t.Fatalf("export --chats:\n%s", got)
+		}
+	}
+	e := newEnv(t)
+	got := e.mustRun("--json", "import", out)
+	var res struct {
+		Data struct {
+			Imported string `json:"imported"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(got), &res); err != nil || res.Data.Imported == "" {
+		t.Fatalf("import --json: %v\n%s", err, got)
+	}
+	chats, _ := filepath.Glob(filepath.Join(res.Data.Imported, "projects", "*", "chats", "*", "chat-messages.json"))
+	if len(chats) != 1 || !strings.Contains(readFile(t, chats[0]), "first chat") {
+		t.Fatalf("the chat must arrive with the import, found %v", chats)
+	}
+}

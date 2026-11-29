@@ -118,6 +118,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdUpdate(mgr)
 	case "setup":
 		return a.cmdSetup(mgr)
+	case "export":
+		return a.cmdExport(mgr)
 	case "relogin":
 		return a.cmdRelogin(mgr)
 	default:
