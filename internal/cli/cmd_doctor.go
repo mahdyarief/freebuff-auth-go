@@ -29,16 +29,21 @@ type check struct {
 }
 
 func (a *App) cmdDoctor(mgr *registry.Manager) error {
-	noNetwork, fix := false, false
+	noNetwork, fix, prune := false, false, false
 	for _, arg := range a.args[1:] {
 		switch arg {
 		case "--no-network":
 			noNetwork = true
 		case "--fix":
 			fix = true
+		case "--prune":
+			prune = true
 		default:
-			return fmt.Errorf("usage: freebuff-auth doctor [--no-network] [--fix]")
+			return fmt.Errorf("usage: freebuff-auth doctor [--no-network] [--fix] [--prune]")
 		}
+	}
+	if prune && !fix {
+		return fmt.Errorf("--prune needs --fix: freebuff-auth doctor --fix --prune")
 	}
 	var fixed []string
 
@@ -122,8 +127,8 @@ func (a *App) cmdDoctor(mgr *registry.Manager) error {
 		checks = append(checks, check{Name: "profiles", OK: true, Detail: plural(len(state.Accounts), "account", "accounts") + " signed in"})
 	}
 
-	// Folders no account uses: empty ones are failed logins (removable);
-	// the others may hold chats, so they are only reported.
+	// Folders no account uses: empty ones are failed logins (removable); the
+	// others may hold chats, so without --prune they are only reported.
 	var empty, kept []registry.Leftover
 	for _, lo := range mgr.Leftovers(state) {
 		// A login running in another terminal has not registered yet.
@@ -147,16 +152,12 @@ func (a *App) cmdDoctor(mgr *registry.Manager) error {
 				Detail: plural(len(empty), "empty folder", "empty folders") + " left by failed logins; run doctor --fix"})
 		}
 	}
+	// Folders no account uses. Without --prune they are only listed; with it,
+	// those that share every chat with the shared store or another profile go
+	// first (backed up in backups/), and the rest are named so the user can
+	// delete each on purpose instead of losing a chat to a blanket sweep.
 	if len(kept) > 0 {
-		withLogin := 0
-		for _, lo := range kept {
-			if lo.HasLogin {
-				withLogin++
-			}
-		}
-		checks = append(checks, check{Name: "unused-profiles", OK: true,
-			Detail: fmt.Sprintf("%s no account uses (%d still signed in); kept, they may hold chats. Bring one back with freebuff-auth import <folder>",
-				plural(len(kept), "folder", "folders"), withLogin)})
+		pruneLeftovers(mgr, kept, prune, &checks, &fixed)
 	}
 
 	// Every account must hold its own login; a copied token makes Freebuff sign

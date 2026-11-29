@@ -544,9 +544,11 @@ are never renamed, because the keychain item is keyed by the absolute
 | `remove` is refused | The account has a running session. Stop it, or pass `--force` |
 | `/history` looks wrong after enabling sharing | `freebuff-auth history doctor --fix` |
 | Something went wrong with the registry | `freebuff-auth backup list`, then `backup restore <file>` |
+| `unused-profiles`: folders no account uses | `freebuff-auth doctor --fix --prune` deletes the ones whose chats all live in the shared store or another profile (each is copied to `backups/` first, and its credential item is removed). Folders holding a chat nothing else has stay and are listed by name, so you can delete each on purpose. To bring one back first: `freebuff-auth import profiles/<folder>` |
 | Strange characters instead of colours | Use `--no-color` or set `NO_COLOR=1` |
 
-`freebuff-auth doctor` checks everything at once.
+`freebuff-auth doctor` checks everything at once; `--fix` repairs what it can and
+`--prune` also drops the unused profile folders that lose nothing.
 
 ## Uninstall
 
