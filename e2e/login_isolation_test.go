@@ -260,3 +260,51 @@ func TestExport_ChatsSurviveImport(t *testing.T) {
 		t.Fatalf("the chat must arrive with the import, found %v", chats)
 	}
 }
+
+// No path may register a second account holding a token another account
+// already holds: the whole point of freebuff-auth is that accounts stay apart.
+func TestSharedLogin_NeverRegistered(t *testing.T) {
+	e := newEnv(t)
+	e.addProfile("user-a", "a")
+	e.addProfile("user-b", "b")
+
+	// import: an old folder (made by the buggy login) holding a's token.
+	old := filepath.Join(t.TempDir(), "old-folder")
+	_ = os.MkdirAll(old, 0o700)
+	writeJSONFile(t, filepath.Join(old, "credentials.json"), map[string]any{"default": map[string]any{
+		"id": "user-d", "email": "user-d@test.com", "fingerprintId": "fp", "fingerprintHash": "fh", "authToken": "fake-token-user-a",
+	}})
+	out, err := e.run("import", old)
+	if err == nil || !strings.Contains(out, "same login as account #1") {
+		t.Fatalf("import of a folder holding #1's login must be refused: %v\n%s", err, out)
+	}
+
+	// login: Freebuff hands back a token that account a already holds.
+	e.shareLogin("user-x", "user-a")
+	t.Setenv("FAKE_USER_ID", "user-x")
+	out, err = e.run("login")
+	if err == nil || !strings.Contains(out, "same login that account #1") {
+		t.Fatalf("login returning #1's token must be refused: %v\n%s", err, out)
+	}
+	entries, _ := os.ReadDir(filepath.Join(e.home, "profiles"))
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), "login-") {
+			t.Fatalf("a refused login left %s behind", en.Name())
+		}
+	}
+
+	// relogin: the new login of b would equal a's; b keeps its old one.
+	e.shareLogin("user-b", "user-a")
+	out, err = e.runWith("user-b", []string{"FAKE_EMAIL=user-b@test.com"}, "relogin", "b")
+	if err == nil || !strings.Contains(out, "same login that account #1") {
+		t.Fatalf("relogin returning #1's token must be refused: %v\n%s", err, out)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(e.root, "profiles", "user-b", "credentials.json")), "fake-token-user-b") {
+		t.Fatal("b must keep its previous login")
+	}
+
+	list := e.mustRun("list", "--no-credits")
+	if strings.Contains(list, "user-d") || strings.Contains(list, "user-x") {
+		t.Fatalf("nothing may be registered:\n%s", list)
+	}
+}

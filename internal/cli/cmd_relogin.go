@@ -116,6 +116,10 @@ func (a *App) cmdRelogin(mgr *registry.Manager) error {
 			"Run it again and pick %s (or add the other one with: freebuff-auth login)",
 			registry.Sanitize(profile.Email), idx+1, registry.Sanitize(acc.Email), registry.Sanitize(acc.Email))
 	}
+	if i := registry.LoginHeldBy(state.Accounts, acc.ConfigDir, acc.UserID); i >= 0 {
+		_ = restore()
+		return sharedLoginError(&state, i, "relogin")
+	}
 	commit()
 
 	var updated registry.Account
@@ -135,10 +139,6 @@ func (a *App) cmdRelogin(mgr *registry.Manager) error {
 		return a.jsonOutput(true, map[string]interface{}{"account": updated, "shares_login_with": sharedLoginOf(&state, acc.Key)})
 	}
 	ui.Out.Success("Logged in again as %s", who(ui.Out, updated))
-	if others := sharedLoginOf(&state, acc.Key); len(others) > 0 {
-		ui.Out.Warn("It still shares a login with %s. Run relogin for those accounts too.", joinNums(others))
-		return nil
-	}
 	warnSharedLogins(ui.Out, &state)
 	return nil
 }

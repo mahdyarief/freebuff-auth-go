@@ -202,6 +202,9 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 	}
 
 	return mgr.Edit(func(state *registry.State) error {
+		if i := registry.LoginHeldBy(state.Accounts, loginDir, profile.ID); i >= 0 {
+			return sharedLoginError(state, i, "login")
+		}
 		acc, err := registry.Register(state, *profile, loginDir, false, alias)
 		if err != nil {
 			return err
@@ -244,6 +247,13 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 	}
 	if profile == nil {
 		return fmt.Errorf("no valid credentials.json found in %s", profileDir)
+	}
+
+	// Two accounts holding one token are one account to Freebuff: refuse.
+	if st, err := mgr.List(); err == nil {
+		if i := registry.LoginHeldBy(st.Accounts, profileDir, profile.ID); i >= 0 {
+			return sharedLoginError(&st, i, "import")
+		}
 	}
 
 	// Import: copy that profile (with its own token) to a managed directory.
@@ -298,3 +308,17 @@ func (a *App) cmdUsage(mgr *registry.Manager) error {
 // loginRetryHint ends every login error: nothing was registered and the new
 // folder was removed, so the user can simply try again.
 const loginRetryHint = "\nNothing was saved; run freebuff-auth login again, or freebuff-auth doctor to check this machine"
+
+// sharedLoginError refuses to register a login that account i already holds.
+func sharedLoginError(state *registry.State, i int, cmd string) error {
+	other := state.Accounts[i]
+	n := AccountNumber(state, other.Key)
+	switch cmd {
+	case "import":
+		return fmt.Errorf("this folder holds the same login as account #%d (%s), so Freebuff would sign both in as one account; nothing was imported. "+
+			"Log that account in fresh instead: freebuff-auth login", n, registry.Sanitize(other.Email))
+	default:
+		return fmt.Errorf("Freebuff returned the same login that account #%d (%s) already holds, so both would be one account; nothing was saved. "+
+			"Run freebuff-auth doctor, then try again", n, registry.Sanitize(other.Email))
+	}
+}

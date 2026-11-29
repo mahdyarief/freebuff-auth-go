@@ -270,3 +270,24 @@ func RecoverRelogin(acc Account) (string, error) {
 	}
 	return "", nil
 }
+
+// LoginHeldBy returns the index of a registered account, other than one of
+// userID, whose token is the same as the one in dir, or -1. Registering dir
+// then would make Freebuff sign two accounts in as one. Tokens are compared
+// inside this function only.
+func LoginHeldBy(accounts []Account, dir, userID string) int {
+	tok, ok := ReadToken(dir)
+	if !ok {
+		return -1
+	}
+	want := sha256.Sum256([]byte(tok))
+	for i, acc := range accounts {
+		if acc.UserID == userID || samePathKey(acc.ConfigDir) == samePathKey(dir) {
+			continue
+		}
+		if other, ok := ReadToken(acc.ConfigDir); ok && sha256.Sum256([]byte(other)) == want {
+			return i
+		}
+	}
+	return -1
+}

@@ -238,3 +238,21 @@ func TestRecoverRelogin(t *testing.T) {
 		t.Fatal("nothing to do without a backup")
 	}
 }
+
+func TestLoginHeldBy(t *testing.T) {
+	isolatedManager(t)
+	a, b, c := t.TempDir(), t.TempDir(), t.TempDir()
+	writeCreds(t, a, "ua", "tok-a")
+	writeCreds(t, b, "ub", "tok-b")
+	writeCreds(t, c, "uc", "tok-a") // an old folder holding a's token
+	accs := []Account{{UserID: "ua", ConfigDir: a}, {UserID: "ub", ConfigDir: b}}
+	if got := LoginHeldBy(accs, c, "uc"); got != 0 {
+		t.Fatalf("c holds a's token, got %d", got)
+	}
+	if got := LoginHeldBy(accs, b, "ub"); got != -1 {
+		t.Fatalf("b's own entry is not a clash, got %d", got)
+	}
+	if got := LoginHeldBy(accs, c, "ua"); got != -1 {
+		t.Fatalf("the same user re-registering is an update, not a clash, got %d", got)
+	}
+}
