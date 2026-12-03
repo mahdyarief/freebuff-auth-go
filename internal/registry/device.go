@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -48,17 +47,12 @@ func (m *Manager) EnsureDeviceKey(dir string) error {
 	if err != nil {
 		return fmt.Errorf("generating device key: %w", err)
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return fmt.Errorf("encoding device key: %w", err)
-	}
 	key := deviceKey{
-		Version: 1,
-		// Freebuff's own format: raw 32-byte public key and the 48-byte PKCS#8
-		// DER private key, both unpadded base64url. Any other shape is silently
-		// discarded and replaced by Freebuff on first run.
-		PublicKey:     base64.RawURLEncoding.EncodeToString(pub),
-		PrivateKey:    base64.RawURLEncoding.EncodeToString(der),
+		Version:   1,
+		PublicKey: base64.RawStdEncoding.EncodeToString(pub),
+		// Ed25519 private key = seed || public key; Freebuff stores all 64
+		// bytes and strips the base64 padding.
+		PrivateKey:    base64.RawStdEncoding.EncodeToString(priv),
 		Registrations: map[string]json.RawMessage{},
 	}
 	data, err := json.Marshal(key)
