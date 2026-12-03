@@ -423,12 +423,16 @@ junction on Windows), then merges `message-history.json` (capped at 1000
 entries). Only those two things are shared: `credentials.json`,
 `device-key.json`, `settings.json` and `analytics-id.json` stay per account.
 
-`run -a` guarantees each account a unique `device-key.json`: if an account's
-profile has none, freebuff-auth generates a fresh Ed25519 device identity there
-before launching Freebuff, so one account never presents another's device. Only
-the original account (the one the live profile belongs to) inherits the live
-profile's key, so switching does not mint a new device for it. No other account
-ever adopts the live key. An existing key is never replaced; delete
+Every account gets its own `device-key.json`: `login` and `import` generate one
+as soon as the account is registered, and `run` fills in any profile that still
+lacks one before launching Freebuff, so one account never presents another's
+device. The key uses Freebuff's own format (raw Ed25519 public key and PKCS#8
+private key, both unpadded base64url), which Freebuff keeps and registers rather
+than replacing on first run. Only the original account (the one the live profile
+belongs to) inherits the live profile's key, so switching does not mint a new
+device for it. No other account ever adopts the live key, and neither
+`device-key.json` nor `analytics-id.json` is copied into or out of the live
+profile. An existing key is never replaced; delete
 `profiles/<id>/device-key.json` to rotate one.
 
 Because chats are shared, resuming another account's chat means the Freebuff

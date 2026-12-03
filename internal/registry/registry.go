@@ -582,7 +582,9 @@ func (m *Manager) SyncAccountToLive(account Account) error {
 		}
 	}
 	_ = copyIfExists(filepath.Join(account.ConfigDir, "settings.json"), filepath.Join(m.OriginalDir, "settings.json"))
-	_ = copyIfExists(filepath.Join(account.ConfigDir, "analytics-id.json"), filepath.Join(m.OriginalDir, "analytics-id.json"))
+	// device-key.json and analytics-id.json are the device identity. Copying
+	// them to the live dir would make the active account run with another
+	// profile's device, which is exactly the shared-allowance bug.
 	return nil
 }
 
@@ -612,7 +614,8 @@ func (m *Manager) SaveLiveToAccount(account Account) error {
 		}
 	}
 	_ = copyIfExists(filepath.Join(m.OriginalDir, "settings.json"), filepath.Join(account.ConfigDir, "settings.json"))
-	_ = copyIfExists(filepath.Join(m.OriginalDir, "analytics-id.json"), filepath.Join(account.ConfigDir, "analytics-id.json"))
+	// Leave the account's own device identity alone: the live dir may belong
+	// to another account, and copying its identity would pool the two.
 	return nil
 }
 

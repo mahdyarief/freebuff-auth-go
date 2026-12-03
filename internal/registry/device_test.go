@@ -2,6 +2,7 @@ package registry
 
 import (
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -32,15 +33,20 @@ func TestEnsureDeviceKey_GeneratesValidEd25519(t *testing.T) {
 	if k.Version != 1 {
 		t.Fatalf("version = %d, want 1", k.Version)
 	}
-	pub, err := base64.RawStdEncoding.DecodeString(k.PublicKey)
+	pub, err := base64.RawURLEncoding.DecodeString(k.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		t.Fatalf("publicKey invalid: len=%d err=%v", len(pub), err)
 	}
-	priv, err := base64.RawStdEncoding.DecodeString(k.PrivateKey)
-	if err != nil || len(priv) != ed25519.PrivateKeySize {
-		t.Fatalf("privateKey invalid: len=%d err=%v", len(priv), err)
+	der, err := base64.RawURLEncoding.DecodeString(k.PrivateKey)
+	if err != nil || len(der) != 48 {
+		t.Fatalf("privateKey invalid: len=%d err=%v", len(der), err)
 	}
-	got := ed25519.PrivateKey(priv).Public().(ed25519.PublicKey)
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	priv, ok := parsed.(ed25519.PrivateKey)
+	if err != nil || !ok {
+		t.Fatalf("privateKey is not PKCS#8 Ed25519: %v", err)
+	}
+	got := priv.Public().(ed25519.PublicKey)
 	if string(got) != string(pub) {
 		t.Fatal("public key does not match private key")
 	}

@@ -205,6 +205,11 @@ func (a *App) cmdLogin(mgr *registry.Manager) error {
 		if i := registry.LoginHeldBy(state.Accounts, loginDir, profile.ID); i >= 0 {
 			return sharedLoginError(state, i, "login")
 		}
+		// Give the account its own device identity up front so Freebuff
+		// registers this profile's key, not one shared with another account.
+		if err := mgr.EnsureDeviceKey(loginDir); err != nil {
+			return fmt.Errorf("preparing the device key: %w", err)
+		}
 		acc, err := registry.Register(state, *profile, loginDir, false, alias)
 		if err != nil {
 			return err
@@ -263,6 +268,11 @@ func (a *App) cmdImport(mgr *registry.Manager) error {
 	}
 
 	return mgr.Edit(func(state *registry.State) error {
+		// CopyProfile leaves device-bound files behind; this import gets a
+		// fresh identity so it never presents the source profile's device.
+		if err := mgr.EnsureDeviceKey(importDir); err != nil {
+			return fmt.Errorf("preparing the device key: %w", err)
+		}
 		acc, err := registry.Register(state, *profile, importDir, false, alias)
 		if err != nil {
 			return err

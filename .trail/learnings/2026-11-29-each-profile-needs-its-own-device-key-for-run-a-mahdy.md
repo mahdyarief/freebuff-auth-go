@@ -17,6 +17,9 @@ touches:
 ---
 
 ## Decided
+- The device key must be written in Freebuff's own format: raw 32-byte Ed25519 public key and 48-byte PKCS#8 DER private key, both unpadded base64url. Freebuff keeps and registers that shape; any other shape is silently discarded and replaced on first run, which re-pools accounts. Commit 99c4b6a did this; b763145 reverted it on the false premise that Freebuff discards the file, so 99c4b6a was re-applied.
+- `login` and `import` mint the key at registration time, not just `run`, so an account never starts keyless and lets Freebuff create its own.
+- `analytics-id.json` is part of the device identity and must never be copied between an account profile and the live dir (it was, in both `SyncAccountToLive` and `SaveLiveToAccount`).
 - `run -a <profile>` guarantees a unique device per account: `registry.Manager.EnsureDeviceKey` generates a fresh Ed25519 `device-key.json` in the profile when it is missing and keeps any existing key. Never overwrites.
 - The active account (switch --sync, the one whose token matches live) adopts the live profile's key first via `AdoptLiveDeviceKey` so switching does not mint a new device every run. Still copies, never writes the live key.
 - We never generate a key for the live folder; a generated key there would pair with the live account's existing server registration.
