@@ -8,12 +8,25 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+
+	"golang.org/x/term"
 )
 
 // MaxCredentialsBytes is the maximum size of credentials.json we'll read.
 const MaxCredentialsBytes int64 = 2 * 1024 * 1024
+
+// terminalReset undoes the terminal modes a TUI can leave behind when it exits
+// or is killed: the alternate screen, mouse/focus reporting, bracketed paste,
+// kitty keyboard flags, modifyOtherKeys, and a hidden cursor. Same set the
+// Freebuff launcher uses on its own teardown paths.
+const terminalReset = "\x1b[?1049l" +
+	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l" +
+	"\x1b[?1004l\x1b[?2004l" +
+	"\x1b[<u\x1b[>4;0m" +
+	"\x1b[?25h"
 
 // Profile represents a parsed freebuff profile from credentials.json.
 type Profile struct {
@@ -152,13 +165,47 @@ func Run(configDir string, args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
 			return fmt.Errorf("freebuff binary not found at %s (install it with npm install -g freebuff, or fix FREEBUFF_BIN)", binaryPath)
 		}
 		return err
 	}
-	return nil
+
+	// Forward Ctrl+C to the child instead of dying on it. A Go process that is
+	// killed by SIGINT never reaches the reset below, which is how a refused
+	// session used to leave the shell in mouse-reporting mode.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-interrupt:
+				_ = cmd.Process.Signal(os.Interrupt)
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	runErr := cmd.Wait()
+
+	// The TUI enables alternate screen and mouse reporting; if it exits without
+	// turning them off (refused start, crash, Ctrl+C) the shell echoes mouse
+	// movement as garbage. Reset unconditionally when attached to a terminal.
+	resetTerminal(os.Stdout, term.IsTerminal(int(os.Stdout.Fd())))
+
+	return runErr
+}
+
+func resetTerminal(w io.Writer, isTerminal bool) {
+	if !isTerminal {
+		return
+	}
+	fmt.Fprint(w, terminalReset)
 }
 
 // Env returns the environment variables needed to run freebuff with a given config dir.

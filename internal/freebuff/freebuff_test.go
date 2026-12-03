@@ -1,6 +1,7 @@
 package freebuff
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -120,6 +121,34 @@ func TestResolveBinary_StaleEnvIsNotInstalled(t *testing.T) {
 	_, err := ResolveBinary()
 	if !errors.Is(err, ErrNotInstalled) || !errors.Is(err, ErrStaleBin) || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("want ErrNotInstalled naming FREEBUFF_BIN, got %v", err)
+	}
+}
+
+// A refused or crashed Freebuff leaves the alternate screen and mouse reporting
+// on; the reset must cover every mode it can enable.
+func TestResetTerminal_WritesFullTeardownOnTTY(t *testing.T) {
+	var buf bytes.Buffer
+	resetTerminal(&buf, true)
+	got := buf.String()
+	for _, seq := range []string{
+		"\x1b[?1049l",
+		"\x1b[?1000l", "\x1b[?1002l", "\x1b[?1003l", "\x1b[?1006l",
+		"\x1b[?1004l", "\x1b[?2004l",
+		"\x1b[<u", "\x1b[>4;0m",
+		"\x1b[?25h",
+	} {
+		if !strings.Contains(got, seq) {
+			t.Errorf("reset missing %q; got %q", seq, got)
+		}
+	}
+}
+
+// Piped or scripted runs must stay byte-clean.
+func TestResetTerminal_SilentWhenNotTTY(t *testing.T) {
+	var buf bytes.Buffer
+	resetTerminal(&buf, false)
+	if buf.Len() != 0 {
+		t.Fatalf("expected no output, got %q", buf.String())
 	}
 }
 
