@@ -425,9 +425,10 @@ entries). Only those two things are shared: `credentials.json`,
 
 `run -a` guarantees each account a unique `device-key.json`: if an account's
 profile has none, freebuff-auth generates a fresh Ed25519 device identity there
-before launching Freebuff, so one account never presents another's device. The
-active account adopts the live profile's key instead, so switching does not mint
-a new device each run. An existing key is never replaced; delete
+before launching Freebuff, so one account never presents another's device. Only
+the original account (the one the live profile belongs to) inherits the live
+profile's key, so switching does not mint a new device for it. No other account
+ever adopts the live key. An existing key is never replaced; delete
 `profiles/<id>/device-key.json` to rotate one.
 
 Because chats are shared, resuming another account's chat means the Freebuff

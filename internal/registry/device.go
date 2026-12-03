@@ -59,16 +59,41 @@ func (m *Manager) EnsureDeviceKey(dir string) error {
 	if err != nil {
 		return err
 	}
-	return writeSecureFile(filepath.Join(dir, deviceKeyName), data)
+	return writeDeviceKeyOnce(filepath.Join(dir, deviceKeyName), data)
+}
+
+// writeDeviceKeyOnce creates path only when nothing is there yet. Two runs that
+// start together each generate a candidate; whichever creates the file first
+// wins, and the loser keeps that key instead of replacing it.
+func writeDeviceKeyOnce(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		// A half-written identity would be read as a key on the next run.
+		_ = os.Remove(path)
+		return werr
+	}
+	return nil
 }
 
 // AdoptLiveDeviceKey copies the live profile's device identity into a managed
-// profile that has none. It is for the active account only: that account is
-// the one the live device belongs to, so keeping its key avoids re-registering
-// a new device on every switch. The live key is left untouched; we never
-// generate a key that would overwrite it.
-func (m *Manager) AdoptLiveDeviceKey(dir string) error {
-	if dir == m.OriginalDir || hasDeviceKey(dir) {
+// profile that has none, but only for the account the live profile belongs to
+// (original). Every other account keeps its own generated device, so two
+// accounts never present one device id. The live key is left untouched.
+func (m *Manager) AdoptLiveDeviceKey(dir string, original bool) error {
+	if !original || dir == m.OriginalDir || hasDeviceKey(dir) {
 		return nil
 	}
 	src := filepath.Join(m.OriginalDir, deviceKeyName)
@@ -82,7 +107,7 @@ func (m *Manager) AdoptLiveDeviceKey(dir string) error {
 	if err := privateDir(dir); err != nil {
 		return err
 	}
-	return writeSecureFile(filepath.Join(dir, deviceKeyName), data)
+	return writeDeviceKeyOnce(filepath.Join(dir, deviceKeyName), data)
 }
 
 // EqualDeviceKey reports whether two profile folders hold the same device

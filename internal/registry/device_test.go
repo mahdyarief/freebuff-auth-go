@@ -64,6 +64,51 @@ func TestEnsureDeviceKey_KeepsExisting(t *testing.T) {
 	}
 }
 
+// Two `run` processes that start together on a keyless profile must end up
+// sharing one device, not race a last-writer-wins rename over each other.
+func TestEnsureDeviceKey_ConcurrentCallsKeepOneKey(t *testing.T) {
+	dir := t.TempDir()
+	m := &Manager{Root: dir}
+	const n = 8
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		go func() {
+			<-start
+			errs <- m.EnsureDeviceKey(dir)
+		}()
+	}
+	close(start)
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("EnsureDeviceKey: %v", err)
+		}
+	}
+	k := readDeviceKey(t, dir)
+	if k.PublicKey == "" {
+		t.Fatal("no device key survived the race")
+	}
+}
+
+// A key that is already there is the winner's; a later candidate must not
+// replace it.
+func TestWriteDeviceKeyOnce_KeepsWinner(t *testing.T) {
+	path := filepath.Join(t.TempDir(), deviceKeyName)
+	if err := os.WriteFile(path, []byte("winner"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDeviceKeyOnce(path, []byte("loser")); err != nil {
+		t.Fatalf("writeDeviceKeyOnce: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "winner" {
+		t.Fatalf("existing key was replaced: %q", got)
+	}
+}
+
 func TestEnsureDeviceKey_EachProfileUnique(t *testing.T) {
 	root := t.TempDir()
 	m := &Manager{Root: root}
@@ -87,7 +132,7 @@ func TestAdoptLiveDeviceKey_CopiesLiveKey(t *testing.T) {
 	if err := m.EnsureDeviceKey(live); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AdoptLiveDeviceKey(acc); err != nil {
+	if err := m.AdoptLiveDeviceKey(acc, true); err != nil {
 		t.Fatal(err)
 	}
 	same, err := EqualDeviceKey(live, acc)
@@ -112,7 +157,7 @@ func TestAdoptLiveDeviceKey_KeepsProfileOwnKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	own := readDeviceKey(t, acc).PublicKey
-	if err := m.AdoptLiveDeviceKey(acc); err != nil {
+	if err := m.AdoptLiveDeviceKey(acc, true); err != nil {
 		t.Fatal(err)
 	}
 	if readDeviceKey(t, acc).PublicKey != own {
@@ -120,11 +165,36 @@ func TestAdoptLiveDeviceKey_KeepsProfileOwnKey(t *testing.T) {
 	}
 }
 
+// Only the live profile's own account may inherit the live device. A second
+// account that also runs without -a must not end up with the same key.
+func TestAdoptLiveDeviceKey_NonOriginalKeepsOwnDevice(t *testing.T) {
+	root := t.TempDir()
+	live := filepath.Join(root, "live")
+	m := &Manager{Root: root, OriginalDir: live}
+	if err := m.EnsureDeviceKey(live); err != nil {
+		t.Fatal(err)
+	}
+	orig := filepath.Join(root, "profiles", "orig")
+	other := filepath.Join(root, "profiles", "other")
+	if err := m.AdoptLiveDeviceKey(orig, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AdoptLiveDeviceKey(other, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.EnsureDeviceKey(other); err != nil {
+		t.Fatal(err)
+	}
+	if readDeviceKey(t, orig).PublicKey == readDeviceKey(t, other).PublicKey {
+		t.Fatal("a non-original account inherited the live device key")
+	}
+}
+
 func TestAdoptLiveDeviceKey_NoLiveKeyIsNoop(t *testing.T) {
 	root := t.TempDir()
 	m := &Manager{Root: root, OriginalDir: filepath.Join(root, "live")}
 	acc := filepath.Join(root, "profiles", "a")
-	if err := m.AdoptLiveDeviceKey(acc); err != nil {
+	if err := m.AdoptLiveDeviceKey(acc, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(acc, deviceKeyName)); !os.IsNotExist(err) {

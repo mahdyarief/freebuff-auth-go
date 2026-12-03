@@ -102,9 +102,9 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 	}
 
 	if syncLive {
-		// The active account owns the live device: adopt its key before the
-		// sync so switching does not mint a new device on every run.
-		if err := mgr.AdoptLiveDeviceKey(acc.ConfigDir); err != nil {
+		// Only the account that owns the live profile may adopt its device;
+		// any other account keeps its own, so two accounts never share one id.
+		if err := mgr.AdoptLiveDeviceKey(acc.ConfigDir, acc.Original); err != nil {
 			return fmt.Errorf("adopting the live device key: %w", err)
 		}
 		if err := mgr.SyncAccountToLive(*acc); err != nil {
