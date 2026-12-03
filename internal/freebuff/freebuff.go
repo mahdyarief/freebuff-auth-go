@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"golang.org/x/term"
 )
@@ -23,9 +24,11 @@ const MaxCredentialsBytes int64 = 2 * 1024 * 1024
 // kitty keyboard flags, modifyOtherKeys, and a hidden cursor. Same set the
 // Freebuff launcher uses on its own teardown paths.
 const terminalReset = "\x1b[?1049l" +
-	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l" +
+	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l" +
 	"\x1b[?1004l\x1b[?2004l" +
-	"\x1b[<u\x1b[>4;0m" +
+	// Pop every kitty keyboard level, not just one: a TUI that pushed twice
+	// and then crashed leaves keys arriving as CSI-u numbers.
+	"\x1b[<99u\x1b[>4;0m" +
 	"\x1b[?25h"
 
 // Profile represents a parsed freebuff profile from credentials.json.
@@ -159,6 +162,12 @@ func Run(configDir string, args []string) error {
 	// Override FREEBUFF_CONFIG_DIR
 	env = append(env, "FREEBUFF_CONFIG_DIR="+configDir)
 
+	// Save the tty settings now: a Freebuff that crashes while in raw mode
+	// leaves the shell with no echo and no line editing, and nobody else
+	// restores them (the npm launcher never switched to raw itself).
+	stdinFd := int(os.Stdin.Fd())
+	ttyState, _ := term.GetState(stdinFd)
+
 	cmd := exec.Command(binaryPath, args...)
 	cmd.Env = env
 	cmd.Stdin = os.Stdin
@@ -176,15 +185,15 @@ func Run(configDir string, args []string) error {
 	// killed by SIGINT never reaches the reset below, which is how a refused
 	// session used to leave the shell in mouse-reporting mode.
 	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
+	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupt)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		for {
 			select {
-			case <-interrupt:
-				_ = cmd.Process.Signal(os.Interrupt)
+			case sig := <-interrupt:
+				_ = cmd.Process.Signal(sig)
 			case <-done:
 				return
 			}
@@ -197,6 +206,9 @@ func Run(configDir string, args []string) error {
 	// turning them off (refused start, crash, Ctrl+C) the shell echoes mouse
 	// movement as garbage. Reset unconditionally when attached to a terminal.
 	resetTerminal(os.Stdout, term.IsTerminal(int(os.Stdout.Fd())))
+	if ttyState != nil {
+		_ = term.Restore(stdinFd, ttyState)
+	}
 
 	return runErr
 }
