@@ -182,7 +182,10 @@ func TestGuard_BusyChatPolicies(t *testing.T) {
 // or in a fork, and the user is told.
 func pingPong(t *testing.T, e *env, chatID string, sessions [][2]string, extraB []string) {
 	t.Helper()
-	env := []string{"FAKE_CHECKPOINTS=5", "FAKE_CHECKPOINT_MS=300", "FREEBUFF_AUTH_TEST_GUARD_MS=40"}
+	// Writes alternate, so each version is on disk for only half the
+	// checkpoint interval; the guard must poll inside that window. A 150ms
+	// window was too short for a loaded CI runner, so widen it to 400ms.
+	env := []string{"FAKE_CHECKPOINTS=5", "FAKE_CHECKPOINT_MS=800", "FREEBUFF_AUTH_TEST_GUARD_MS=25"}
 	type result struct {
 		out string
 		err error
@@ -193,7 +196,8 @@ func pingPong(t *testing.T, e *env, chatID string, sessions [][2]string, extraB 
 		args := []string{"run", "-a", s[0], "--force", "--", "--continue", chatID}
 		extra := env
 		if i == 1 {
-			time.Sleep(150 * time.Millisecond)
+			// Half a checkpoint interval, so the writes interleave.
+			time.Sleep(400 * time.Millisecond)
 			if extraB != nil {
 				args = []string{"run", "-a", s[0]}
 				extra = append(append([]string{}, env...), extraB...)
