@@ -5,8 +5,25 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 )
+
+// keychainItemMissing reports the macOS `security` error for an item that is
+// not in the keychain. `security delete-generic-password` exits 44 and writes
+// the reason to stderr; err.Error() carries only "exit status 44". Deleting a
+// missing item is success, so callers treat this as nil.
+func keychainItemMissing(err error) bool {
+	exitErr, ok := err.(*exec.ExitError)
+	return ok && keychainStderrMissing(string(exitErr.Stderr))
+}
+
+func keychainStderrMissing(stderr string) bool {
+	return strings.Contains(stderr, "could not be found in the keychain") ||
+		strings.Contains(stderr, "The user name or password is wrong") ||
+		strings.Contains(stderr, "No keychain")
+}
 
 // Store is the interface for token storage backends.
 type Store interface {

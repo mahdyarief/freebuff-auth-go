@@ -95,10 +95,10 @@ func (s *keychainStore) Delete(credPath string) error {
 		"-s", macOSSservice,
 	)
 	if err := cmd.Run(); err != nil {
-		if strings.Contains(err.Error(), "no such entry") {
+		if keychainItemMissing(err) {
 			return nil
 		}
-		return err
+		return fmt.Errorf("security delete-generic-password: %w", err)
 	}
 	return nil
 }

@@ -56,6 +56,19 @@ func TestFileStore_GetSetDelete(t *testing.T) {
 	}
 }
 
+// The macOS bug: `security delete-generic-password` exits 44 with the reason
+// on stderr when the item is absent, so login cleanup aborted with
+// "exit status 44". A missing item must read as success.
+func TestKeychainItemMissing(t *testing.T) {
+	missing := "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n"
+	if !keychainStderrMissing(missing) {
+		t.Fatal("the macOS exit-44 message must be treated as missing")
+	}
+	if keychainStderrMissing("security: SecKeychainItemDelete: UNIX[Operation not permitted]") {
+		t.Fatal("a real failure must not be swallowed")
+	}
+}
+
 func TestResolveStore_FileBackend(t *testing.T) {
 	t.Setenv("FREEBUFF_AUTH_STORAGE", "file")
 	t.Setenv("FREEBUFF_AUTH_STORE_DIR", t.TempDir())
