@@ -182,6 +182,7 @@ freebuff-auth login --alias personal   # log in account #2
 freebuff-auth list                     # accounts, Bucks/hours, running sessions
 freebuff-auth run -a work              # Freebuff as "work" in this terminal
 freebuff-auth run -a personal          # …and as "personal" in another one
+freebuff-auth run auto                 # idle account with 20+ Freebucks that resets soonest
 ```
 
 Already logged in with plain `freebuff`? Copy that profile in with
@@ -298,7 +299,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 |---|---|
 | `switch` (`use`) `[<query>] [--run] [--no-activate] [-- ARGS]` | Make an account active; without a query, open the picker |
 | `rotate [--run]` | Activate the next account in the list |
-| `run [-a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
+| `run [auto \| -a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
 | `sessions` | Freebuff processes started by freebuff-auth |
 | `freebuff-switch [<query>] [--run] [--no-activate]` | Shortcut for `freebuff-auth switch` |
 

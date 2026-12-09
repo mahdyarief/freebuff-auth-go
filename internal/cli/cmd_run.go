@@ -22,8 +22,13 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	busy := ""
 	checkBalance := true
 	freebuffArgs := []string{}
+	start := 1
+	auto := len(a.args) > 1 && a.args[1] == "auto"
+	if auto {
+		start = 2
+	}
 
-	for i := 1; i < len(a.args); i++ {
+	for i := start; i < len(a.args); i++ {
 		arg := a.args[i]
 		if arg == "-a" || arg == "--account" {
 			if i+1 >= len(a.args) {
@@ -49,7 +54,7 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			freebuffArgs = a.args[i+1:]
 			break
 		}
-		return fmt.Errorf("usage: freebuff-auth run [-a <account>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
+		return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
 	}
 
 	state, err := mgr.List()
@@ -58,6 +63,17 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	}
 
 	var acc *registry.Account
+	if auto && accountKey != "" {
+		return fmt.Errorf("usage: run auto picks the account itself; drop -a")
+	}
+	if auto {
+		if acc, err = a.pickAutoAccount(mgr, &state); err != nil {
+			return err
+		}
+		defer runs.NewStore().Stop(os.Getpid()) // drop the claim if runAccount fails early
+		// Like -a: never touch the active account, so parallel autos are safe.
+		return runAccount(mgr, acc, freebuffArgs, busy, false, checkBalance)
+	}
 	if accountKey != "" {
 		idx, err := registry.ResolveIndex(&state, accountKey)
 		if err != nil {
