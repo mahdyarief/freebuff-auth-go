@@ -31,6 +31,10 @@ const terminalReset = "\x1b[?1049l" +
 	"\x1b[<99u\x1b[>4;0m" +
 	"\x1b[?25h"
 
+// forwardedSignals are passed on to Freebuff instead of killing this process,
+// so Run always gets to restore the terminal after the child exits.
+var forwardedSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
+
 // Profile represents a parsed freebuff profile from credentials.json.
 type Profile struct {
 	ID              string `json:"id"`
@@ -182,10 +186,12 @@ func Run(configDir string, args []string) error {
 	}
 
 	// Forward Ctrl+C to the child instead of dying on it. A Go process that is
-	// killed by SIGINT never reaches the reset below, which is how a refused
-	// session used to leave the shell in mouse-reporting mode.
+	// killed by a signal never reaches the reset below, which is how a refused
+	// session used to leave the shell in mouse-reporting mode. SIGHUP and
+	// SIGQUIT are included because the npm wrapper forwards both: a closed
+	// terminal otherwise skips the reset and leaves run/<pid>.json behind.
 	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(interrupt, forwardedSignals...)
 	defer signal.Stop(interrupt)
 	done := make(chan struct{})
 	defer close(done)
