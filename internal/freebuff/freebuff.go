@@ -178,21 +178,23 @@ func Run(configDir string, args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
+	// Forward Ctrl+C to the child instead of dying on it. A Go process that is
+	// killed by a signal never reaches the reset below, which is how a refused
+	// session used to leave the shell in mouse-reporting mode. SIGHUP and
+	// SIGQUIT are included because the npm wrapper forwards both: a closed
+	// terminal otherwise skips the reset and leaves run/<pid>.json behind.
+	// Registered before the child starts: a signal that lands while it is
+	// being spawned waits in the channel instead of killing this process.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, forwardedSignals...)
+	defer signal.Stop(interrupt)
+
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
 			return fmt.Errorf("freebuff binary not found at %s (install it with npm install -g freebuff, or fix FREEBUFF_BIN)", binaryPath)
 		}
 		return err
 	}
-
-	// Forward Ctrl+C to the child instead of dying on it. A Go process that is
-	// killed by a signal never reaches the reset below, which is how a refused
-	// session used to leave the shell in mouse-reporting mode. SIGHUP and
-	// SIGQUIT are included because the npm wrapper forwards both: a closed
-	// terminal otherwise skips the reset and leaves run/<pid>.json behind.
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, forwardedSignals...)
-	defer signal.Stop(interrupt)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {

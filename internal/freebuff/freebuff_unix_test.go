@@ -29,13 +29,15 @@ func TestRun_SurvivesHangupAndQuit(t *testing.T) {
 			t.Setenv("FREEBUFF_BIN", bin)
 
 			go func() {
-				for i := 0; i < 200; i++ { // the child's trap is set once ready exists
+				// The child's trap is set once ready exists. Never signal before
+				// that: Run may not be listening yet, and the test binary dies.
+				for i := 0; i < 900; i++ {
 					if _, err := os.Stat(ready); err == nil {
-						break
+						_ = syscall.Kill(os.Getpid(), tc.sig)
+						return
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-				_ = syscall.Kill(os.Getpid(), tc.sig)
 			}()
 
 			done := make(chan error, 1)
