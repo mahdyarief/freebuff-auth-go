@@ -78,6 +78,8 @@ _smoke-internal:
 	check "list --no-credits"     ./bin/freebuff-auth list --no-credits; \
 	check "list --json"           sh -c './bin/freebuff-auth --json list --no-credits | grep -q "\"ok\""'; \
 	check "sessions --json"       sh -c './bin/freebuff-auth --json sessions | grep -q "\"ok\""'; \
+	check "sessions --idle"       ./bin/freebuff-auth sessions --idle; \
+	check "sessions --working"    ./bin/freebuff-auth sessions --working; \
 	check "history status"        ./bin/freebuff-auth history status; \
 	check "backup list"           ./bin/freebuff-auth backup list; \
 	check "current fails (empty)" sh -c '! ./bin/freebuff-auth current'; \

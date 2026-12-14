@@ -16,6 +16,13 @@
 //	FAKE_CHECKPOINT_MS=ms   pause before each checkpoint
 //	FAKE_CHAT_SELECT=<id>   launched without --continue, switch to chat <id>
 //	                        as if picked in /history inside the TUI
+//	FAKE_LOG_PID=1          include "pid" and an RFC3339 "timestamp" in every
+//	                        log.jsonl line (on by default; =0 turns it off for
+//	                        non-turn lines — turn lines always carry both)
+//	FAKE_TURN=working|idle  after creating/continuing the chat, append a
+//	                        "[send-message] Sending message with sdk run config"
+//	                        line to log.jsonl; for idle also append
+//	                        "Main prompt finished"; then linger FAKE_SLEEP_MS
 package fakefreebuff
 
 import (
@@ -64,6 +71,12 @@ type Config struct {
 	CheckpointEvery time.Duration
 	// ChatSelect is FAKE_CHAT_SELECT: the chat picked from inside the TUI.
 	ChatSelect string
+	// LogPID adds "pid" and "timestamp" to log.jsonl lines (FAKE_LOG_PID).
+	LogPID bool
+	// Turn is FAKE_TURN ("working" or "idle"): append turn-boundary log
+	// lines like a real Freebuff turn, so tests can exercise activity
+	// detection without a model.
+	Turn string
 }
 
 // ConfigFromEnv builds a Config from the current process environment.
@@ -87,6 +100,15 @@ func ConfigFromEnv() Config {
 		cfg.CheckpointEvery = time.Duration(ms) * time.Millisecond
 	}
 	cfg.ChatSelect = os.Getenv("FAKE_CHAT_SELECT")
+	// Log lines carry pid/timestamp by default (harmless to existing tests);
+	// FAKE_LOG_PID=0/false/off opts out.
+	switch strings.ToLower(os.Getenv("FAKE_LOG_PID")) {
+	case "0", "false", "off":
+		cfg.LogPID = false
+	default:
+		cfg.LogPID = true
+	}
+	cfg.Turn = os.Getenv("FAKE_TURN")
 	return cfg
 }
 
@@ -260,6 +282,10 @@ func newChat(cfg Config, args []string) (string, error) {
 		"event":  "chat-created",
 		"chatId": chatID,
 	}
+	if cfg.LogPID {
+		logLine["pid"] = os.Getpid()
+		logLine["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	if err := appendJSONLine(filepath.Join(dir, "log.jsonl"), logLine); err != nil {
 		return "", err
 	}
@@ -267,6 +293,9 @@ func newChat(cfg Config, args []string) (string, error) {
 		return "", err
 	}
 	if err := checkpoints(cfg, dir, runState, messages); err != nil {
+		return "", err
+	}
+	if err := appendTurnLog(cfg, dir); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -357,6 +386,9 @@ func continueChat(cfg Config, id string, args []string) (string, string, error) 
 	if err := checkpoints(cfg, dir, rawState, messages); err != nil {
 		return "", "", err
 	}
+	if err := appendTurnLog(cfg, dir); err != nil {
+		return "", "", err
+	}
 	if cfg.Sleep > 0 {
 		time.Sleep(cfg.Sleep)
 	}
@@ -404,6 +436,34 @@ func chatModTime(dir string) time.Time {
 		}
 	}
 	return newest
+}
+
+// appendTurnLog writes the turn-boundary lines a real Freebuff turn writes,
+// for FAKE_TURN=working|idle. Turn lines always carry pid and timestamp (an
+// activity detector needs them even when FAKE_LOG_PID=0). Any other FAKE_TURN
+// value writes nothing. The linger is the caller's FAKE_SLEEP_MS sleep.
+func appendTurnLog(cfg Config, dir string) error {
+	if cfg.Turn != "working" && cfg.Turn != "idle" {
+		return nil
+	}
+	path := filepath.Join(dir, "log.jsonl")
+	turnLine := func(msg string) map[string]any {
+		return map[string]any{
+			"level":     "info",
+			"pid":       os.Getpid(),
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+			"msg":       msg,
+		}
+	}
+	if err := appendJSONLine(path, turnLine("[send-message] Sending message with sdk run config")); err != nil {
+		return err
+	}
+	if cfg.Turn == "idle" {
+		if err := appendJSONLine(path, turnLine("Main prompt finished")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // appendHistory records chatID in message-history.json, keeping the cap.

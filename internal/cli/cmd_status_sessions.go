@@ -33,21 +33,11 @@ func (a *App) statusWithSessions(mgr *registry.Manager) error {
 				"created_at_unix": acc.CreatedAtUnix,
 			})
 		}
-		sessions := make([]map[string]interface{}, 0, len(records))
-		for _, r := range records {
-			sessions = append(sessions, map[string]interface{}{
-				"account_key": r.AccountKey,
-				"pid":         r.PID,
-				"started_at":  r.StartedAt,
-				"cwd":         r.CWD,
-				"args_hash":   r.ArgsHash,
-				"chat_id":     r.ChatID,
-			})
-		}
+		acts := sessionActivity(&state, records)
 		return a.jsonOutput(true, map[string]interface{}{
 			"accounts": accounts,
 			"active":   state.Active,
-			"sessions": sessions,
+			"sessions": sessionJSON(&state, records, acts, false),
 		})
 	}
 
@@ -71,6 +61,7 @@ func (a *App) statusWithSessions(mgr *registry.Manager) error {
 	}
 	accountTable(out, &state, state.Accounts, accountTableOpts{activeKey: state.Active, running: counts}).Print(out)
 	out.Println()
-	printSessionTable(out, &state, records)
+	acts := sessionActivity(&state, records)
+	printSessionTable(out, &state, records, acts, "")
 	return nil
 }

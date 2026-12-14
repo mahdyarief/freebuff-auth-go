@@ -246,8 +246,28 @@ unless you pass `--force`.
 
 ```bash
 freebuff-auth run -a work -- --continue   # arguments after -- go to freebuff
+freebuff-auth run auto --continue <chat-id>
 freebuff-auth sessions
 ```
+
+With shared history off, `run auto --continue <chat-id>` resumes that chat
+only if the auto-picked account has it in its own profile. To resume a chat
+that lives on a known account, use `run -a <account> --continue <chat-id>`.
+
+`sessions` also says what each session is doing: `working` (a turn is running),
+`idle` (waiting for your next prompt), or `unknown` (it cannot tell). Use
+`sessions --idle` or `sessions --working` to show only one state; `unknown`
+sessions are left out when you use either filter.
+
+Detection is standalone. freebuff-auth reads Freebuff's own `log.jsonl` and the
+OS process tree at query time. No other tool is needed, no extra process runs,
+and sessions you started before this feature work too. A session shows
+`unknown` when its last log activity is older than 15 minutes (stale), when the
+log lines do not match the known turn markers, or on an OS without process
+tree support that also uses a shared project dir and cannot be matched to one
+log. Raw log content and email addresses are never echoed. With `--json`, each
+session adds `state`, `last_activity_at`, `active_chat_id` and `state_reason`;
+they are additions only, so older scripts keep working.
 
 Before Freebuff starts, the banner shows the account's hours (from the cache, or
 one quick request) and warns when it has less than an hour even on a 1x model,
@@ -300,7 +320,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | `switch` (`use`) `[<query>] [--run] [--no-activate] [-- ARGS]` | Make an account active; without a query, open the picker |
 | `rotate [--run]` | Activate the next account in the list |
 | `run [auto \| -a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
-| `sessions` | Freebuff processes started by freebuff-auth |
+| `sessions [--idle\|--working]` | Freebuff processes started by freebuff-auth, working or idle |
 | `freebuff-switch [<query>] [--run] [--no-activate]` | Shortcut for `freebuff-auth switch` |
 
 **Freebucks and shared history**
@@ -460,7 +480,7 @@ the same chat overwrite each other's turns. That can happen with shared history
 (two accounts) or with one account in two terminals. freebuff-auth guards
 against it in three ways:
 
-- **At launch.** `run -- --continue <id>`, and a bare `--continue` (resolved to
+- **At launch.** `run --continue <id>`, `run -- --continue <id>`, and a bare `--continue` (resolved to
   the chat Freebuff would pick), are refused when another session holds that
   chat:
 
