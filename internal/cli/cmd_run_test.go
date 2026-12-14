@@ -107,6 +107,65 @@ func TestRun_AccountFlagMissingArgument(t *testing.T) {
 	}
 }
 
+func TestRun_ContinueUsageErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing id auto", []string{"run", "auto", "--continue"}, "usage: "},
+		{"missing id account", []string{"run", "-a", "1", "--continue"}, "usage: "},
+		{"flag after continue", []string{"run", "--continue", "--fork"}, "usage: "},
+		{"empty id", []string{"run", "--continue="}, "usage: "},
+		{"empty id after account", []string{"run", "-a", "1", "--continue="}, "usage: "},
+		{"duplicate before and after", []string{"run", "-a", "1", "--continue", "X", "--", "--continue", "Y"}, "pass --continue once"},
+		{"bare after", []string{"run", "-a", "1", "--continue", "X", "--", "--continue"}, "pass --continue once"},
+		{"duplicate before", []string{"run", "-a", "1", "--continue", "X", "--continue", "Y"}, "pass --continue once"},
+		{"duplicate equals form", []string{"run", "-a", "1", "--continue=X", "--continue=Y"}, "pass --continue once"},
+		{"duplicate mixed", []string{"run", "-a", "1", "--continue", "X", "--continue=Y"}, "pass --continue once"},
+		{"duplicate after equals", []string{"run", "-a", "1", "--continue", "X", "--", "--continue=Y"}, "pass --continue once"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, cleanup := setupTestEnvWithAccounts(t, 2)
+			defer cleanup()
+			err := Run(c.args)
+			if err == nil {
+				t.Fatalf("args %v: expected error containing %q, got nil", c.args, c.want)
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("args %v: error = %q, want substring %q", c.args, err, c.want)
+			}
+		})
+	}
+}
+
+func TestRun_ContinueAccepted(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"account separate", []string{"run", "-a", "1", "--continue", "X"}},
+		{"account equals", []string{"run", "-a", "1", "--continue=X"}},
+		{"auto separate", []string{"run", "auto", "--continue", "X"}},
+		{"auto equals", []string{"run", "auto", "--continue=X"}},
+		{"plain", []string{"run", "--continue", "X"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, cleanup := setupTestEnvWithAccounts(t, 2)
+			defer cleanup()
+			err := Run(c.args)
+			if err != nil && strings.HasPrefix(err.Error(), "usage:") {
+				t.Fatalf("args %v: got usage error %v; want accepted (any other error is ok)", c.args, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "pass --continue once") {
+				t.Fatalf("args %v: got duplicate error %v", c.args, err)
+			}
+		})
+	}
+}
+
 func TestChatHolder(t *testing.T) {
 	root, cleanup := setupTestEnvWithAccounts(t, 1)
 	defer cleanup()

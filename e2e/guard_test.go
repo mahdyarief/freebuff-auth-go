@@ -177,6 +177,31 @@ func TestGuard_BusyChatPolicies(t *testing.T) {
 	}
 }
 
+func TestGuard_ContinueShortFormRefusesBusyChat(t *testing.T) {
+	e := newEnv(t)
+	e.addProfile("user-a", "a")
+	e.addProfile("user-b", "b")
+	e.mustRun("history", "enable", "--yes")
+	if out, err := e.runAs("a", "user-a", "start the chat"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	chatID := e.chats(filepath.Join(e.home, "shared"))[0]
+	holder := e.hold("b", "user-b", chatID)
+	defer func() { _ = holder.Wait() }()
+
+	// Short form: run -a a --continue <chatID>
+	out, err := e.runWith("user-a", nil, "run", "-a", "a", "--continue", chatID)
+	if code := exitCode(err); code != 6 || !strings.Contains(out, chatID) || !strings.Contains(out, "--fork") {
+		t.Fatalf("short form: exit %d, want 6 refusing a busy chat\n%s", code, out)
+	}
+
+	// Long form for comparison: run -a a -- --continue <chatID>
+	out, err = e.runAs("a", "user-a", "--continue", chatID)
+	if code := exitCode(err); code != 6 || !strings.Contains(out, chatID) || !strings.Contains(out, "--fork") {
+		t.Fatalf("long form: exit %d, want 6 refusing a busy chat\n%s", code, out)
+	}
+}
+
 // pingPong runs two sessions on one chat that keep overwriting each other and
 // checks that no message is lost: every reply of both sessions is in the chat
 // or in a fork, and the user is told.

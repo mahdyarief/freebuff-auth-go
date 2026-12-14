@@ -20,6 +20,8 @@ import (
 func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	accountKey := ""
 	busy := ""
+	continueID := ""
+	hasContinue := false
 	checkBalance := true
 	freebuffArgs := []string{}
 	start := 1
@@ -38,6 +40,29 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			accountKey = a.args[i]
 			continue
 		}
+		if arg == "--continue" {
+			if hasContinue {
+				return fmt.Errorf("pass --continue once")
+			}
+			hasContinue = true
+			if i+1 >= len(a.args) || strings.HasPrefix(a.args[i+1], "-") || strings.TrimSpace(a.args[i+1]) == "" {
+				return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] --continue <chat-id>")
+			}
+			i++
+			continueID = strings.TrimSpace(a.args[i])
+			continue
+		}
+		if after, ok := strings.CutPrefix(arg, "--continue="); ok {
+			if hasContinue {
+				return fmt.Errorf("pass --continue once")
+			}
+			hasContinue = true
+			continueID = strings.TrimSpace(after)
+			if continueID == "" {
+				return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] --continue <chat-id>")
+			}
+			continue
+		}
 		if arg == "--force" {
 			busy = config.BusyForce
 			continue
@@ -51,10 +76,17 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			continue
 		}
 		if arg == "--" {
-			freebuffArgs = a.args[i+1:]
+			rest := a.args[i+1:]
+			if hasContinue && (continuedChatID(rest) != "" || hasContinueArg(rest)) {
+				return fmt.Errorf("pass --continue once")
+			}
+			freebuffArgs = rest
 			break
 		}
-		return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
+		return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] [--continue <chat-id>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
+	}
+	if hasContinue {
+		freebuffArgs = append([]string{"--continue", continueID}, freebuffArgs...)
 	}
 
 	state, err := mgr.List()
@@ -310,6 +342,16 @@ func continuedChatID(args []string) string {
 		}
 	}
 	return ""
+}
+
+// hasContinueArg reports whether args contain a `--continue` flag.
+func hasContinueArg(args []string) bool {
+	for _, arg := range args {
+		if arg == "--continue" || strings.HasPrefix(arg, "--continue=") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveContinueChat rewrites a bare `--continue` into `--continue <id>`,
