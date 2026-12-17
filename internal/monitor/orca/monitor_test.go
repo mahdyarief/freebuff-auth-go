@@ -72,7 +72,7 @@ func TestDispatchPages(t *testing.T) {
 }
 
 func TestOrcaSnapshot(t *testing.T) {
-	dir := t.TempDir()
+	dir := monitor.Canonical(t.TempDir())
 	rows := []monitor.Session{{CWD: dir, PID: 123, State: "idle", Reason: "turn-finished"}}
 	read := func() ([]monitor.Session, error) { return rows, nil }
 	handle := func(int) string { return "term_a" }
