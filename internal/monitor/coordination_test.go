@@ -92,3 +92,40 @@ func TestGlyphZeroBalance(t *testing.T) {
 		t.Fatal("explicit rejection")
 	}
 }
+
+func TestReleaseLeaseOnce(t *testing.T) {
+	root := t.TempDir()
+	l, ok, err := Reserve(root, "term_a", "same", "owner", time.Now().UTC().Add(-time.Second))
+	if !ok || err != nil {
+		t.Fatal(err)
+	}
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			released, err := ReleaseLease(root, "term_a", "owner", "same", l)
+			if err != nil {
+				t.Error(err)
+			}
+			if released {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Fatal(wins.Load())
+	}
+	next, ok, err := Reserve(root, "term_a", "same", "owner", time.Now().UTC())
+	if err != nil || !ok {
+		t.Fatal("immediate reservation", err)
+	}
+	if ok, err := ReleaseLease(root, "term_a", "owner", "same", l); ok || err != nil {
+		t.Fatal("stale release", err)
+	}
+	if got, err := ReadLease(root, "term_a"); err != nil || got != next {
+		t.Fatal("lost successor", err)
+	}
+}

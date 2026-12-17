@@ -71,7 +71,11 @@ freebuff-auth monitor --cwd "$PWD" --terminal "$SELECTED" --verify "$DISPATCH" -
 
 Reservation returns exit 0 when one handle is selected. A five-minute local
 lease coordinates callers sharing the same registry. It cannot exclude manual
-input or other tools. Recheck before dispatch. Verification exits 0 for
+input or other tools. Run `--verify` again after success when the terminal is
+idle. A settled dispatch from the current run releases its matching reservation
+(`lease_released=true`) when the screen is clear and dispatch coverage is complete.
+Reserve again immediately before the next task. If ownership, timing or idle
+state is uncertain, the lease retains its original expiry. Recheck before dispatch. Verification exits 0 for
 working or a successful dispatch, 1 for unconfirmed progress
 and 2 for unknown evidence. A finished turn alone can also reflect a failed
 request or session expiry. Check the outcome separately. Two and five minutes
@@ -99,7 +103,7 @@ before sending, even if delivery fails. A folded attachment appears as `folded_d
 During authorized recovery, the monitor checks up to three more times for
 the full text to become visible. A preview and character count cannot prove
 the contents. The complete composer must match the dispatch on two reads.
-After Enter, up to three read-only observations check for progress.
+After Enter, up to three observations without further input check for progress.
 Only `working` or `dispatch_succeeded` confirms progress with exit 0.
 If progress remains uncertain, inspect the session without resending.
 An expired session needs a checkpoint and a new authorized session.

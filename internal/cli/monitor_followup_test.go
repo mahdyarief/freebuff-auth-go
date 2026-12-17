@@ -62,3 +62,13 @@ func TestFocusRequiresExplicitConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCompactLeaseRelease(t *testing.T) {
+	for _, released := range []bool{true, false} {
+		r := map[string]any{"progress": "dispatch_succeeded", "lease_released": released, "terminal_info": "private"}
+		compactMonitor(r)
+		if r["lease_released"] != released || r["progress"] != "dispatch_succeeded" || len(r) != 2 {
+			t.Fatal(r)
+		}
+	}
+}

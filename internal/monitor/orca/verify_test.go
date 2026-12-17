@@ -136,3 +136,73 @@ func testDelivery(t *testing.T, mode string) {
 		t.Fatal(n)
 	}
 }
+
+func TestVerifySettledLease(t *testing.T) {
+	t.Setenv("ORCA_AGENT_SESSION_ID", "owner")
+	root := t.TempDir()
+	now := time.Now().UTC()
+	r := map[string]any{"terminal": "term_a", "pid": 42, "cwd": "/test", "terminal_info": map[string]any{"incarnation_id": "inc"}, "started_at": now.Add(-time.Hour).Format(time.RFC3339), "dispatches": []string{}, "state": "idle", "status": "ready", "reason": "verified_idle", "dispatch_scope_complete": true, "screen": "idle", "draft": "empty", "child_active": false, "queue_signal": false, "dialog_signal": false, "mail_count": 0}
+	var d evidence
+	d.Dispatch.ID = "ctx_a"
+	d.Dispatch.AssigneeHandle = "term_a"
+	d.Dispatch.Status = "completed"
+	d.Dispatch.RunID = "run"
+	d.Dispatch.DispatchedAt = now.Add(-10 * time.Second).Format("2006-01-02 15:04:05")
+	d.Dispatch.CompletedAt = now.Add(-time.Second).Format(time.RFC3339Nano)
+	d.Worker.DispatchID = "ctx_a"
+	d.Worker.AgentTerminalHandle = "term_a"
+	d.Worker.Stage = "settled"
+	d.Worker.State = "succeeded"
+	d.Terminal.Handle = "term_a"
+	d.Terminal.IncarnationID = "inc"
+	q := func(dst any, args ...string) error {
+		if args[1] == "worker-show" {
+			*dst.(*evidence) = d
+			return nil
+		}
+		return json.Unmarshal([]byte(`{"runId":"run"}`), dst)
+	}
+	reserve := func(at time.Time) {
+		if _, ok, err := monitor.Reserve(root, "term_a", Identity(r), "owner", at); err != nil || !ok {
+			t.Fatal("reserve", err)
+		}
+	}
+	check := func(want bool) {
+		t.Helper()
+		delete(r, "lease_released")
+		sent, err := verifyWith(root, r, "ctx_a", false, nil, q, nil, nil)
+		if sent || err != nil || (r["lease_released"] == true) != want {
+			t.Fatalf("want release %v, row %v, err %v", want, r, err)
+		}
+	}
+	reserve(now.Add(-20 * time.Second))
+	for k, v := range map[string]any{"screen": "folded_draft", "draft": "possible", "queue_signal": true, "mail_count": 1, "child_active": true, "dialog_signal": true, "dispatch_scope_complete": false, "status": "busy", "pid": 43, "dispatches": []string{"ctx_b"}} {
+		old := r[k]
+		r[k] = v
+		check(false)
+		r[k] = old
+	}
+	completed := d.Dispatch.CompletedAt
+	for _, bad := range []string{"", "invalid", now.Add(time.Hour).Format(time.RFC3339Nano), now.Add(-time.Minute).Format(time.RFC3339Nano)} {
+		d.Dispatch.CompletedAt = bad
+		check(false)
+	}
+	d.Dispatch.CompletedAt = completed
+	d.Dispatch.RunID = "other"
+	check(false)
+	d.Dispatch.RunID = "run"
+	t.Setenv("ORCA_AGENT_SESSION_ID", "other")
+	check(false)
+	t.Setenv("ORCA_AGENT_SESSION_ID", "owner")
+	d.Worker.State = "failed"
+	check(false)
+	d.Worker.State = "succeeded"
+	check(true)
+	if r["progress"] != "dispatch_succeeded" {
+		t.Fatal(r)
+	}
+	reserve(now)
+	d.Dispatch.DispatchedAt = now.Format("2006-01-02 15:04:05")
+	d.Dispatch.CompletedAt = now.Format(time.RFC3339Nano)
+	check(false)
+}

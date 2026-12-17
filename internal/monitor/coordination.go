@@ -66,6 +66,26 @@ func (l Lease) Allows(owner, identity string, now time.Time) bool {
 	return owner != "" && l.Owner == digest(owner) && l.Identity == identity && !now.Before(l.Created) && now.Before(l.Until)
 }
 
+// ReleaseLease compares the exact reservation under the same lock as Reserve.
+// A late verification must never remove a successor, even for the same owner.
+func ReleaseLease(root, handle, owner, identity string, expected Lease) (bool, error) {
+	if handle == "" || !expected.Allows(owner, identity, time.Now()) {
+		return false, nil
+	}
+	path := leasePath(root, handle)
+	lock, err := registry.Lock(path + ".lock")
+	if err != nil {
+		return false, err
+	}
+	defer lock.Release()
+	current, err := ReadLease(root, handle)
+	if err != nil || current != expected || !current.Allows(owner, identity, time.Now()) {
+		return false, err
+	}
+	err = os.Remove(path)
+	return err == nil, err
+}
+
 // ClaimAttempt persists before sending. An ambiguous send must never be repeated.
 func ClaimAttempt(root, dispatch string) error {
 	if dispatch == "" {

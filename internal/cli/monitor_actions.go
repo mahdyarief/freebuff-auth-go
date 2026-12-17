@@ -120,7 +120,7 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 	return snap, code, nil
 }
 
-// All follow-up observations are read-only, even on slow terminals.
+// Follow-up observations never send input, even on slow terminals.
 func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (map[string]any, int, error), sleep func(time.Duration)) (map[string]any, int, error) {
 	o.recoverInput = false
 	o.confirmFolded = ""
@@ -153,7 +153,7 @@ func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (ma
 func compactMonitor(r map[string]any) {
 	for k := range r {
 		switch k {
-		case "input_cursor", "focus_restore", "pid", "terminal", "state", "status", "reason", "remaining", "model", "reuse_eligible", "action", "reserved_until", "reserved_by_caller", "dispatches", "progress", "recovery", "dispatch_scope_complete", "dispatch_state", "dispatch_stage", "screen", "credits", "context_used_pct":
+		case "lease_released", "input_cursor", "focus_restore", "pid", "terminal", "state", "status", "reason", "remaining", "model", "reuse_eligible", "action", "reserved_until", "reserved_by_caller", "dispatches", "progress", "recovery", "dispatch_scope_complete", "dispatch_state", "dispatch_stage", "screen", "credits", "context_used_pct":
 		default:
 			delete(r, k)
 		}

@@ -30,6 +30,10 @@ type evidence struct {
 }
 
 func verify(q query, r map[string]any, id string, read monitor.Source) (time.Time, bool) {
+	return inspect(q, r, id, read, &evidence{})
+}
+
+func inspect(q query, r map[string]any, id string, read monitor.Source, result *evidence) (time.Time, bool) {
 	var d evidence
 	if !dispatchPattern.MatchString(id) || q(&d, "orchestration", "worker-show", "--dispatch", id, "--full") != nil {
 		return time.Time{}, false
@@ -45,6 +49,7 @@ func verify(q query, r map[string]any, id string, read monitor.Source) (time.Tim
 	if err != nil {
 		return time.Time{}, false
 	}
+	*result = d
 	r["follow_up_of"] = d.Dispatch.FollowUpOf
 	r["dispatch_stage"] = d.Worker.Stage
 	r["dispatch_state"] = d.Worker.State
@@ -72,6 +77,35 @@ func verify(q query, r map[string]any, id string, read monitor.Source) (time.Tim
 	var run struct{ RunID string }
 	owned := d.Dispatch.RunID != "" && q(&run, "orchestration", "run-current") == nil && run.RunID == d.Dispatch.RunID
 	return since, owned && d.Worker.Stage == "input_accepted" && d.Worker.State == "ready" && d.Dispatch.Status == "dispatched"
+}
+
+// Only a settled dispatch in this reservation can end its five-minute fallback.
+func releaseSettled(root string, q query, r map[string]any, d evidence, since time.Time) (bool, error) {
+	h, _ := r["terminal"].(string)
+	ids, known := r["dispatches"].([]string)
+	if h == "" || !known || len(ids) != 0 || r["dispatch_scope_complete"] != true ||
+		r["status"] != "ready" || r["reason"] != "verified_idle" || r["screen"] != "idle" || r["state"] != "idle" ||
+		r["draft"] != "empty" || r["queue_signal"] != false || r["dialog_signal"] != false || r["child_active"] != false || r["mail_count"] != 0 ||
+		d.Dispatch.Status != "completed" || d.Dispatch.RunID == "" || d.Dispatch.LastFailure != "" {
+		return false, nil
+	}
+	owner := os.Getenv("ORCA_AGENT_SESSION_ID")
+	identity := Identity(r)
+	l, err := monitor.ReadLease(root, h)
+	now := time.Now()
+	if err != nil || l.Created.IsZero() || !l.Allows(owner, identity, now) || since.Before(l.Created.Truncate(time.Second)) {
+		return false, err
+	}
+	// dispatchedAt has second precision. completedAt disambiguates same-second reuse.
+	end, err := time.Parse(time.RFC3339Nano, d.Dispatch.CompletedAt)
+	if err != nil || !end.After(l.Created) || end.Before(since) || end.After(now) {
+		return false, nil
+	}
+	var run struct{ RunID string }
+	if q(&run, "orchestration", "run-current") != nil || run.RunID != d.Dispatch.RunID {
+		return false, nil
+	}
+	return monitor.ReleaseLease(root, h, owner, identity, l)
 }
 
 func safeInput(r map[string]any, id string) bool {
@@ -144,7 +178,13 @@ func Verify(root string, r map[string]any, id string, recoverInput bool, confirm
 }
 
 func verifyWith(root string, r map[string]any, id string, recoverInput bool, read monitor.Source, q query, valid func(int, string, string) bool, send func(string) error) (bool, error) {
-	since, owned := verify(q, r, id, read)
+	var d evidence
+	since, owned := inspect(q, r, id, read, &d)
+	if r["progress"] == "dispatch_succeeded" && !since.IsZero() {
+		released, err := releaseSettled(root, q, r, d, since)
+		r["lease_released"] = released
+		return false, err
+	}
 	if since.IsZero() {
 		r["progress"] = "unknown"
 	}

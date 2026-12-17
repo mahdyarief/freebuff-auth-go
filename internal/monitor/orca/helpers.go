@@ -3,7 +3,7 @@ package orca
 import (
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 )
@@ -15,14 +15,15 @@ func serviceKey(cmd string) bool {
 	if len(args) < 2 {
 		return false
 	}
-	exe := filepath.Base(args[0])
+	// /proc command lines use Linux paths regardless of the test host.
+	exe := path.Base(args[0])
 	script := args[1]
 	if exe == "uv" && len(args) == 6 && args[1] == "run" && args[2] == "--no-project" && args[3] == "--python" {
 		script = args[5]
 	} else if exe != "node" && !strings.HasPrefix(exe, "python3") {
 		return false
 	}
-	if !filepath.IsAbs(script) || filepath.Clean(script) != script {
+	if !path.IsAbs(script) || path.Clean(script) != script {
 		return false
 	}
 	if exe != "node" {
