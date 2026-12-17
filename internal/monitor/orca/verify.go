@@ -65,7 +65,7 @@ func verify(q query, r map[string]any, id string, read monitor.Source) (time.Tim
 		return since, false
 	}
 	r["progress"] = monitor.Progress(r, since, time.Now())
-	if r["status"] == "retry_prompt" || r["status"] == "draft_or_dialog" || r["dialog_signal"] == true || r["queue_signal"] == true || r["screen"] == "expired" || r["screen"] == "credits_exhausted" {
+	if r["screen"] == "folded_draft" || r["status"] == "retry_prompt" || r["status"] == "draft_or_dialog" || r["dialog_signal"] == true || r["queue_signal"] == true || r["screen"] == "expired" || r["screen"] == "credits_exhausted" {
 		r["progress"] = "unconfirmed"
 	}
 	var run struct{ RunID string }
@@ -74,6 +74,10 @@ func verify(q query, r map[string]any, id string, read monitor.Source) (time.Tim
 }
 
 func safeInput(r map[string]any, id string) bool {
+	return idleDispatch(r, id) && (r["status"] == "draft_or_dialog" || r["status"] == "retry_prompt") && r["status"] == r["screen"]
+}
+
+func idleDispatch(r map[string]any, id string) bool {
 	ids, _ := r["dispatches"].([]string)
 	model, _ := r["model"].(string)
 	if n, known := r["credits"].(float64); known && n <= 0 && !monitor.Unmetered(model) {
@@ -81,8 +85,7 @@ func safeInput(r map[string]any, id string) bool {
 	}
 	return len(ids) == 1 && ids[0] == id && r["dispatch_scope_complete"] == true &&
 		r["mail_count"] == 0 && r["state"] == "idle" && r["model"] == "Glyph Cluster" &&
-		r["queue_signal"] == false && r["dialog_signal"] == false && r["child_active"] == false &&
-		(r["status"] == "draft_or_dialog" || r["status"] == "retry_prompt") && r["status"] == r["screen"]
+		r["queue_signal"] == false && r["dialog_signal"] == false && r["child_active"] == false
 }
 
 func matches(q query, r map[string]any, id string, s screen, since time.Time) bool {
@@ -136,7 +139,13 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 		return false, nil
 	}
 	r["recovery"] = "blocked"
-	if !owned || !safeInput(r, id) {
+	if !owned {
+		return false, nil
+	}
+	// Never authorize a card using its preview. Allow a short rendering
+	// transition to a complete composer, then repeat normal proof checks.
+	folded := r["status"] == "folded_draft" && r["screen"] == "folded_draft"
+	if !safeInput(r, id) && !(folded && idleDispatch(r, id)) {
 		return false, nil
 	}
 	h := r["terminal"].(string)
@@ -146,7 +155,21 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 		return false, nil
 	}
 	a := readScreen(q, h)
-	if !matches(q, r, id, a, since) {
+	proof := r
+	if folded {
+		for i := 0; i < 3 && a.State == "folded_draft"; i++ {
+			if a.Model != "Glyph Cluster" || a.Queued || a.Dialog {
+				return false, nil
+			}
+			time.Sleep(400 * time.Millisecond)
+			a = readScreen(q, h)
+		}
+		if a.State != "draft_or_dialog" || a.InputHash == "" {
+			return false, nil
+		}
+		proof = map[string]any{"screen": a.State, "last_activity_at": r["last_activity_at"]}
+	}
+	if !matches(q, proof, id, a, since) {
 		return false, nil
 	}
 	var inbox struct{ Messages []any }
@@ -169,7 +192,7 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 		return false, nil
 	}
 	b := readScreen(q, h)
-	if a.InputHash != b.InputHash || !matches(q, r, id, b, since) || !l.Allows(owner, Identity(r), time.Now()) {
+	if a.InputHash != b.InputHash || !matches(q, proof, id, b, since) || !l.Allows(owner, Identity(r), time.Now()) {
 		return false, nil
 	}
 	sessions, err := read()

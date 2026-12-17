@@ -8,6 +8,7 @@ import (
 )
 
 var (
+	foldedCard   = regexp.MustCompile(`📄\s*[0-9][0-9,. ]*\s+chars?\b`)
 	zeroHours    = regexp.MustCompile(`(?i)\b0+:00\s*/\s*[0-9]+:[0-9]{2} hours remaining\b`)
 	timerHint    = regexp.MustCompile(`(?i)\bleft\b|end session|expiring|unlimited`)
 	exhausted    = regexp.MustCompile(`(?i)\b(?:out of credits|credits exhausted|insufficient credits)\b`)
@@ -72,7 +73,10 @@ func parseScreen(lines []string) screen {
 			s.InputHash = composerHash(body)
 		}
 		s.Draft = "possible"
-		if prompt == "Enter a coding task or / for commands" {
+		if foldedCard.MatchString(prompt) {
+			s.Draft = "folded"
+			s.InputHash = ""
+		} else if prompt == "Enter a coding task or / for commands" {
 			s.Draft = "empty"
 		}
 	}
@@ -87,6 +91,8 @@ func parseScreen(lines []string) screen {
 		s.State = "queue_signal"
 	case busy.MatchString(strings.Join(lines[max(0, len(lines)-10):], " ")):
 		s.State = "busy"
+	case s.Draft == "folded":
+		s.State = "folded_draft"
 	case s.Draft == "possible":
 		s.State = "draft_or_dialog"
 	case top < 1:

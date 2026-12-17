@@ -40,14 +40,7 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 			return nil, 2, err
 		}
 		if sent {
-			time.Sleep(time.Second)
-			o.recoverInput = false
-			post, exit, err := observeMonitor(o)
-			if err != nil {
-				return nil, 2, err
-			}
-			post["recovery"] = "enter_sent"
-			return post, exit, nil
+			return afterEnter(o, observeMonitor, time.Sleep)
 		}
 		code = 1
 		if r["progress"] == "unknown" || r["status"] == "unknown" {
@@ -121,6 +114,27 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 	}
 	snap["summary"] = counts
 	return snap, code, nil
+}
+
+// All follow-up observations are read-only, even on slow terminals.
+func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (map[string]any, int, error), sleep func(time.Duration)) (map[string]any, int, error) {
+	o.recoverInput = false
+	for attempt := 1; ; attempt++ {
+		sleep(time.Second)
+		post, exit, err := observe(o)
+		if err != nil {
+			return nil, 2, err
+		}
+		post["recovery"] = "enter_sent"
+		rows, _ := post["results"].([]map[string]any)
+		if attempt >= 3 || exit != 1 || len(rows) != 1 {
+			return post, exit, nil
+		}
+		r := rows[0]
+		if r["progress"] != "unconfirmed" || (r["status"] != "dispatch_pending" && r["status"] != "busy") {
+			return post, exit, nil
+		}
+	}
 }
 
 func compactMonitor(r map[string]any) {

@@ -151,7 +151,7 @@ func Action(r map[string]any) string {
 		return "wait"
 	case "dispatch_pending":
 		return "verify_dispatch"
-	case "draft_or_dialog":
+	case "draft_or_dialog", "folded_draft":
 		return "inspect_draft"
 	case "retry_prompt":
 		return "inspect_retry"

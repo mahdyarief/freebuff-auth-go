@@ -32,7 +32,7 @@ Without a check, known blockers are informational. Check and watch are exclusive
 Each snapshot includes adapter, timestamp (UTC), elapsed_ms, total, summary
 and results. Per-row fields include PID, cwd, state, state_reason, timestamps
 when available, status and reason. The adapter adds terminal_info, screen,
-model, remaining, draft (empty, possible or unknown), queue_signal,
+model, remaining, draft (empty, possible, folded or unknown), queue_signal,
 dialog_signal, mail_count, dispatches, dispatch_details and
 dispatch_scope_complete where observable. Mail count is independent of the
 screen queue signal. A negative mail count indicates an unreadable inbox.
@@ -95,7 +95,12 @@ coordinator must hold the lease and own the accepted dispatch. A verified
 visible draft matching the brief or a transient retry control can receive one
 Enter. Collapsed pastes, unclear identity, warnings, busy sessions, queues,
 expired timers and explicit service refusals block recovery. The attempt is recorded
-before sending, even if delivery fails. A new observation follows delivery.
+before sending, even if delivery fails. A folded attachment appears as `folded_draft` with action `inspect_draft`.
+During authorized recovery, the monitor checks up to three more times for
+the full text to become visible. A preview and character count cannot prove
+the contents. The complete composer must match the dispatch on two reads.
+After Enter, up to three read-only observations check for progress.
+Only `working` or `dispatch_succeeded` confirms progress with exit 0.
 If progress remains uncertain, inspect the session without resending.
 An expired session needs a checkpoint and a new authorized session.
 

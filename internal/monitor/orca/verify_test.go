@@ -58,6 +58,11 @@ func TestRecoveryRecheck(t *testing.T) {
 }
 
 func TestRecoveryOneEnter(t *testing.T) {
+	for _, mode := range []string{"plain", "unfold", "persistent", "foreign", "warning", "changed"} {
+		t.Run(mode, func(t *testing.T) { testDelivery(t, mode) })
+	}
+}
+func testDelivery(t *testing.T, mode string) {
 	t.Setenv("ORCA_AGENT_SESSION_ID", "owner")
 	root := t.TempDir()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -80,15 +85,40 @@ func TestRecoveryOneEnter(t *testing.T) {
 		"list":        `{"terminals":[{"handle":"term_a","connected":true,"writable":true,"executionHostId":"local","incarnationId":"inc","ptyId":"pty"}]}`,
 		"worker-list": `{"scope":{"source":"all"},"workers":[{"terminal":"term_a","dispatchId":"ctx_a","state":"ready"}]}`,
 	}
-	q := func(dst any, args ...string) error { return json.Unmarshal([]byte(replies[args[1]]), dst) }
+	reads := 0
+	if mode != "plain" {
+		r["status"], r["screen"] = "folded_draft", "folded_draft"
+	}
+	q := func(dst any, args ...string) error {
+		reply := replies[args[1]]
+		if args[1] == "read" {
+			reads++
+			switch {
+			case mode == "persistent" || (mode == "unfold" && reads == 1):
+				reply = strings.Replace(reply, "my task", "my t… 📄 4,062 chars", 1)
+			case mode == "foreign" || (mode == "changed" && reads == 2):
+				reply = strings.Replace(reply, "my task", "my mask", 1)
+			case mode == "warning":
+				reply = strings.Replace(reply, "my task", "account warning", 1)
+			}
+		}
+		return json.Unmarshal([]byte(reply), dst)
+	}
+	want := 0
+	if mode == "plain" || mode == "unfold" {
+		want = 1
+	}
 	n := 0
 	for i := 0; i < 2; i++ {
 		sent, err := verifyWith(root, r, "ctx_a", true, func() ([]monitor.Session, error) { return []monitor.Session{s}, nil }, q, func(int, string, string) bool { return true }, func(h string) error { n++; return nil })
-		if err != nil || sent != (i == 0) {
+		if err != nil || sent != (want == 1 && i == 0) {
 			t.Fatal(i, err, r)
 		}
+		if want == 0 {
+			break
+		}
 	}
-	if n != 1 {
+	if n != want {
 		t.Fatal(n)
 	}
 }

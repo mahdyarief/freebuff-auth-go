@@ -23,7 +23,7 @@ func TestScreen(t *testing.T) {
 		{"▍", "queued ", "queue_signal"}, {"▍", "Account warning", "warning_or_dialog"},
 		{"▍", "Driven by another agent", "warning_or_dialog"}, {"▍", "working...", "busy"},
 		{"Enter a coding task", "secret draft", "draft_or_dialog"},
-		{"╰────╯", "╰────╯\n│ 📄 4920 chars │\n╰────╯", "draft_or_dialog"},
+		{"╰────╯", "╰────╯\n│ 📄 4920 chars │\n╰────╯", "folded_draft"},
 		{"╰────╯", "", "incomplete_composer"},
 	} {
 		text := strings.Replace(idleView, c.old, c.replace, 1)
