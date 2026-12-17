@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,14 @@ func orcaQuery(ctx context.Context) query {
 		child, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(child, bin, append(args, "--json")...)
+		// A bound chat limits worker-list to its own run. Request the
+		// full inventory only for this child, including paginated reads.
+		// The ledger still requires explicit confirmation of scope "all".
+		if len(args) >= 2 && args[0] == "orchestration" && args[1] == "worker-list" {
+			cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+				return strings.HasPrefix(entry, "ORCA_AGENT_SESSION_ID=")
+			})
+		}
 		cmd.WaitDelay = time.Second
 		raw, err := cmd.Output()
 		var reply struct {

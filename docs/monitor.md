@@ -42,8 +42,11 @@ The Orca adapter uses local /proc and the read-only terminal list/read and
 orchestration worker-list/inbox commands. It rechecks process identity,
 terminal incarnation, screen and dispatches. A candidate requires an idle
 Glyph Cluster session with time remaining, an empty composer, no visible
-queue or warning, no pending mail and no blocking dispatch. A run-scoped
-inventory cannot prove absence of other dispatches (`partial_dispatch_scope`).
+queue or warning, no pending mail and no blocking dispatch. Only the read-only
+`worker-list` subprocess omits `ORCA_AGENT_SESSION_ID` to request dispatches
+across runs. The caller, terminal reads and inbox keep their original context.
+If Orca still returns a restricted scope, an otherwise idle candidate stays
+`unknown` with reason `partial_dispatch_scope` and cannot pass a reuse check.
 Missing evidence never falls back to local readiness. Screen parsing is
 heuristic and may reject unfamiliar UI versions.
 
