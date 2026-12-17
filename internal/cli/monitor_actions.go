@@ -35,12 +35,16 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 			return nil, 2, errors.New("missing terminal")
 		}
 		r := rows[0]
-		sent, err := orca.Verify(root, r, o.verify, o.recoverInput, monitorSessions)
+		sent, err := orca.Verify(root, r, o.verify, o.recoverInput, o.confirmFolded, o.focusOnce, monitorSessions)
 		if err != nil {
 			return nil, 2, err
 		}
 		if sent {
-			return afterEnter(o, observeMonitor, time.Sleep)
+			post, code, err := afterEnter(o, observeMonitor, time.Sleep)
+			if post != nil && r["focus_restore"] != nil {
+				post["focus_restore"] = r["focus_restore"]
+			}
+			return post, code, err
 		}
 		code = 1
 		if r["progress"] == "unknown" || r["status"] == "unknown" {
@@ -119,6 +123,8 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 // All follow-up observations are read-only, even on slow terminals.
 func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (map[string]any, int, error), sleep func(time.Duration)) (map[string]any, int, error) {
 	o.recoverInput = false
+	o.confirmFolded = ""
+	o.focusOnce = false
 	for attempt := 1; ; attempt++ {
 		sleep(time.Second)
 		post, exit, err := observe(o)
@@ -127,11 +133,18 @@ func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (ma
 		}
 		post["recovery"] = "enter_sent"
 		rows, _ := post["results"].([]map[string]any)
+		post["submission"] = "unconfirmed"
+		if len(rows) == 1 {
+			switch rows[0]["progress"] {
+			case "working", "dispatch_succeeded", "completed_unreported":
+				post["submission"] = "observed"
+			}
+		}
 		if attempt >= 3 || exit != 1 || len(rows) != 1 {
 			return post, exit, nil
 		}
 		r := rows[0]
-		if r["progress"] != "unconfirmed" || (r["status"] != "dispatch_pending" && r["status"] != "busy") {
+		if r["progress"] != "unconfirmed" || (r["status"] != "dispatch_pending" && r["status"] != "busy" && r["status"] != "folded_draft" && r["status"] != "draft_or_dialog") {
 			return post, exit, nil
 		}
 	}
@@ -140,7 +153,7 @@ func afterEnter(o monitorCommandOptions, observe func(monitorCommandOptions) (ma
 func compactMonitor(r map[string]any) {
 	for k := range r {
 		switch k {
-		case "pid", "terminal", "state", "status", "reason", "remaining", "model", "reuse_eligible", "action", "reserved_until", "reserved_by_caller", "dispatches", "progress", "recovery", "dispatch_scope_complete", "dispatch_state", "dispatch_stage", "screen", "credits", "context_used_pct":
+		case "input_cursor", "focus_restore", "pid", "terminal", "state", "status", "reason", "remaining", "model", "reuse_eligible", "action", "reserved_until", "reserved_by_caller", "dispatches", "progress", "recovery", "dispatch_scope_complete", "dispatch_state", "dispatch_stage", "screen", "credits", "context_used_pct":
 		default:
 			delete(r, k)
 		}

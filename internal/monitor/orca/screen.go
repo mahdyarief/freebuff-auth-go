@@ -28,9 +28,10 @@ var (
 
 type screen struct {
 	State, Model, Remaining, Draft string
+	Cursor                         bool
 	Queued, Dialog, Untimed        bool
 	ContextUsed                    int
-	InputHash                      string
+	InputHash, Card                string
 }
 
 func parseScreen(lines []string) screen {
@@ -65,6 +66,7 @@ func parseScreen(lines []string) screen {
 		for _, line := range lines[top+1 : bottom] {
 			body = append(body, strings.Trim(strings.TrimSpace(line), "│ "))
 		}
+		s.Cursor = strings.HasPrefix(strings.TrimSpace(strings.Join(body, " ")), "▍Enter a coding task")
 		prompt := strings.TrimLeft(strings.Join(strings.Fields(strings.Join(body, " ")), " "), "▍ ")
 		if footerMarker.MatchString(footer) {
 			for i, line := range body {
@@ -75,6 +77,9 @@ func parseScreen(lines []string) screen {
 		s.Draft = "possible"
 		if foldedCard.MatchString(prompt) {
 			s.Draft = "folded"
+			if footerMarker.MatchString(footer) {
+				s.Card = prompt
+			}
 			s.InputHash = ""
 		} else if prompt == "Enter a coding task or / for commands" {
 			s.Draft = "empty"

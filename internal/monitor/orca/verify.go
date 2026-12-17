@@ -24,7 +24,7 @@ func Identity(r map[string]any) string {
 }
 
 type evidence struct {
-	Dispatch struct{ ID, RunID, DispatchedAt, Status, AssigneeHandle, TaskID, LastFailure, CompletedAt string }
+	Dispatch struct{ ID, RunID, DispatchedAt, Status, AssigneeHandle, TaskID, FollowUpOf, LastFailure, CompletedAt string }
 	Worker   struct{ DispatchID, AgentTerminalHandle, Stage, State string }
 	Terminal struct{ Handle, IncarnationID string }
 }
@@ -45,6 +45,7 @@ func verify(q query, r map[string]any, id string, read monitor.Source) (time.Tim
 	if err != nil {
 		return time.Time{}, false
 	}
+	r["follow_up_of"] = d.Dispatch.FollowUpOf
 	r["dispatch_stage"] = d.Worker.Stage
 	r["dispatch_state"] = d.Worker.State
 	started, err := time.Parse(time.RFC3339Nano, fmt.Sprint(r["started_at"]))
@@ -99,6 +100,10 @@ func matches(q query, r map[string]any, id string, s screen, since time.Time) bo
 	if s.State == "retry_prompt" {
 		return s.Draft == "empty" && last.After(since) && last.Before(time.Now())
 	}
+	if s.State == "folded_draft" && r["confirmed_card"] == id && last.Before(since) {
+		var brief struct{ DispatchID, Preamble string }
+		return q(&brief, "orchestration", "brief", "--dispatch", id) == nil && brief.DispatchID == id && previewMatches(s.Card, brief.Preamble)
+	}
 	if s.State != "draft_or_dialog" || s.InputHash == "" || !last.Before(since) {
 		return false
 	}
@@ -109,8 +114,16 @@ func matches(q query, r map[string]any, id string, s screen, since time.Time) bo
 // Verify reports progress without input unless recovery was explicitly requested.
 // A live lease from before the dispatch, current run, and two consistent reads
 // are required. The persistent attempt fence survives ambiguous CLI failures.
-func Verify(root string, r map[string]any, id string, recoverInput bool, read monitor.Source) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+func Verify(root string, r map[string]any, id string, recoverInput bool, confirmed string, focusOnce bool, read monitor.Source) (bool, error) {
+	if recoverInput && confirmed == id && id != "" {
+		r["confirmed_card"] = id
+		if focusOnce {
+			r["allow_focus"] = true
+			defer delete(r, "allow_focus")
+		}
+		defer delete(r, "confirmed_card")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 	defer cancel()
 	return verifyWith(root, r, id, recoverInput, read, orcaQuery(ctx), func(pid int, h, cwd string) bool {
 		process := identity(monitor.Session{PID: pid, CWD: cwd})
@@ -121,7 +134,7 @@ func Verify(root string, r map[string]any, id string, recoverInput bool, read mo
 			bin = "orca"
 		}
 		// Same executable as the validated query. No prompt text, no retries.
-		cmd := exec.CommandContext(ctx, bin, "terminal", "send", "--terminal", h, "--text", "\r")
+		cmd := exec.CommandContext(ctx, bin, "terminal", "send", "--terminal", h, "--enter")
 		cmd.WaitDelay = time.Second
 		if cmd.Run() != nil {
 			return errors.New("Enter delivery uncertain; do not repeat")
@@ -156,7 +169,12 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 	}
 	a := readScreen(q, h)
 	proof := r
-	if folded {
+	if r["confirmed_card"] == id {
+		prev, _ := r["follow_up_of"].(string)
+		if !folded || !dispatchPattern.MatchString(prev) || prev == id || a.State != "folded_draft" {
+			return false, nil
+		}
+	} else if folded {
 		for i := 0; i < 3 && a.State == "folded_draft"; i++ {
 			if a.Model != "Glyph Cluster" || a.Queued || a.Dialog {
 				return false, nil
@@ -192,16 +210,56 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 		return false, nil
 	}
 	b := readScreen(q, h)
-	if a.InputHash != b.InputHash || !matches(q, proof, id, b, since) || !l.Allows(owner, Identity(r), time.Now()) {
+	if a.Card != b.Card || a.InputHash != b.InputHash || !matches(q, proof, id, b, since) || !l.Allows(owner, Identity(r), time.Now()) {
 		return false, nil
 	}
 	sessions, err := read()
 	if err != nil || !stillIdle(sessions, r) {
 		return false, nil
 	}
+	// Do not restore to blurred if a cursor was visible on an earlier read.
+	if folded && r["confirmed_card"] == id && !b.Cursor && (a.Cursor || r["input_cursor"] == true || r["allow_focus"] != true) {
+		r["recovery"] = "focus_unconfirmed"
+		return false, nil
+	}
 	if err := monitor.ClaimAttempt(root, id); err != nil {
 		r["recovery"] = "attempt_locked"
 		return false, nil
+	}
+	if folded && r["confirmed_card"] == id && !b.Cursor {
+		inc := list[h].IncarnationID
+		defer func() {
+			time.Sleep(350 * time.Millisecond)
+			r["focus_restore"] = restoreFocus(h, inc, pid, r["cwd"].(string))
+		}()
+		if !focusEvent(q, h, inc, "\x1b[I") {
+			return false, nil
+		}
+		r["recovery"] = "focus_unconfirmed"
+		readCurrent := func() screen { return readScreen(q, h) }
+		now, seen := awaitCursor(readCurrent, b.Card, time.Sleep)
+		if !seen || !matches(q, proof, id, now, since) {
+			return false, nil
+		}
+		r["cursor_observed"] = true
+		if t, ok := verify(q, r, id, read); !ok || !t.Equal(since) {
+			return false, nil
+		}
+		var pending struct{ Messages []any }
+		if q(&pending, "orchestration", "inbox", "--terminal", h) != nil || pending.Messages == nil || len(pending.Messages) > 0 {
+			return false, nil
+		}
+		if !valid(pid, h, r["cwd"].(string)) || !l.Allows(owner, Identity(r), time.Now()) {
+			return false, nil
+		}
+		latest, err := read()
+		if err != nil || !stillIdle(latest, r) {
+			return false, nil
+		}
+		final, visible := awaitCursor(readCurrent, b.Card, time.Sleep)
+		if !visible || !final.Cursor || !l.Allows(owner, Identity(r), time.Now()) {
+			return false, nil
+		}
 	}
 	if err := send(h); err != nil {
 		return false, err

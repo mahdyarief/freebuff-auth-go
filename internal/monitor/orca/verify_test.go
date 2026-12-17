@@ -58,7 +58,7 @@ func TestRecoveryRecheck(t *testing.T) {
 }
 
 func TestRecoveryOneEnter(t *testing.T) {
-	for _, mode := range []string{"plain", "unfold", "persistent", "foreign", "warning", "changed"} {
+	for _, mode := range []string{"plain", "unfold", "persistent", "confirmed", "wrongID", "initial", "foreign", "warning", "changed"} {
 		t.Run(mode, func(t *testing.T) { testDelivery(t, mode) })
 	}
 }
@@ -85,6 +85,20 @@ func testDelivery(t *testing.T, mode string) {
 		"list":        `{"terminals":[{"handle":"term_a","connected":true,"writable":true,"executionHostId":"local","incarnationId":"inc","ptyId":"pty"}]}`,
 		"worker-list": `{"scope":{"source":"all"},"workers":[{"terminal":"term_a","dispatchId":"ctx_a","state":"ready"}]}`,
 	}
+	if mode == "confirmed" || mode == "wrongID" || mode == "initial" {
+		prefix := "You are working inside Orca, a multi-age"
+		draft := prefix + strings.Repeat("a", 4017-len(prefix))
+		card := "Enter a coding task or / for commands ╰────╯ ┌────┐X " + prefix + "… 📄 4,017 chars └────┘"
+		replies["read"] = strings.Replace(replies["read"], "my task", card, 1)
+		replies["brief"] = strings.Replace(replies["brief"], "my task", draft, 1)
+		if mode != "initial" {
+			replies["worker-show"] = strings.Replace(replies["worker-show"], `"runId"`, `"followUpOf":"ctx_previous","runId"`, 1)
+		}
+		r["confirmed_card"] = "ctx_a"
+		if mode == "wrongID" {
+			r["confirmed_card"] = "ctx_b"
+		}
+	}
 	reads := 0
 	if mode != "plain" {
 		r["status"], r["screen"] = "folded_draft", "folded_draft"
@@ -105,7 +119,7 @@ func testDelivery(t *testing.T, mode string) {
 		return json.Unmarshal([]byte(reply), dst)
 	}
 	want := 0
-	if mode == "plain" || mode == "unfold" {
+	if mode == "plain" || mode == "unfold" || mode == "confirmed" {
 		want = 1
 	}
 	n := 0

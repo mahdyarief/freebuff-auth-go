@@ -10,7 +10,7 @@ func TestAfterEnter(t *testing.T) {
 		status, progress string
 		want             int
 	}{
-		{"busy", "working", 2}, {"dispatch_pending", "completed_unreported", 2}, {"dispatch_pending", "unconfirmed", 3}, {"folded_draft", "unconfirmed", 2},
+		{"busy", "working", 2}, {"dispatch_pending", "completed_unreported", 2}, {"dispatch_pending", "unconfirmed", 3}, {"folded_draft", "unconfirmed", 3},
 	} {
 		calls := 0
 		observe := func(o monitorCommandOptions) (map[string]any, int, error) {
@@ -28,8 +28,37 @@ func TestAfterEnter(t *testing.T) {
 			return map[string]any{"results": []map[string]any{{"status": status, "progress": progress}}}, exit, nil
 		}
 		got, code, err := afterEnter(monitorCommandOptions{verify: "ctx_a", recoverInput: true}, observe, func(time.Duration) {})
+		if (got["submission"] == "observed") != (tc.progress != "unconfirmed") {
+			t.Fatal(tc, got)
+		}
 		if err != nil || got["recovery"] != "enter_sent" || calls != tc.want || (code == 0) != (tc.progress == "working") {
 			t.Fatal(tc, got, err, calls)
 		}
+	}
+}
+
+func TestConfirmFoldedScope(t *testing.T) {
+	base := []string{"--cwd", t.TempDir(), "--terminal", "term_test", "--verify", "ctx_b"}
+	for _, opts := range [][]string{
+		{"--recover", "--confirm-folded", "ctx_b"},
+		{"--confirm-folded", "ctx_b"},
+		{"--recover", "--confirm-folded", "ctx_other"},
+		{"--recover", "--confirm-folded", "ctx_b", "--watch", "5"},
+	} {
+		_, err := parseMonitorCommandOptions(append(base, opts...))
+		if (err == nil) != (len(opts) == 3 && opts[2] == "ctx_b") {
+			t.Errorf("unexpected parse result %v: %v", opts, err)
+		}
+	}
+}
+
+func TestFocusRequiresExplicitConfirmation(t *testing.T) {
+	base := []string{"--cwd", t.TempDir(), "--terminal", "term_test", "--verify", "ctx_b", "--recover", "--focus-once"}
+	if _, err := parseMonitorCommandOptions(base); err == nil {
+		t.Fatal("missing dispatch confirmation")
+	}
+	opts, err := parseMonitorCommandOptions(append(base, "--confirm-folded", "ctx_b"))
+	if err != nil || !opts.focusOnce {
+		t.Fatal(err)
 	}
 }

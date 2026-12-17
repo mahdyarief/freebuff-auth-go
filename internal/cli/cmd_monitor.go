@@ -16,18 +16,18 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
-const monitorCommandUsage = "usage: freebuff-auth monitor [--cwd DIR] [--terminal NAME]... [--check] [--reserve | --verify ID [--recover]] [--compact] [--watch SECONDS] [--table]"
+const monitorCommandUsage = "usage: freebuff-auth monitor [--cwd DIR] [--terminal NAME]... [--check] [--reserve | --verify ID [--recover [--confirm-folded ID [--focus-once]]]] [--compact] [--watch SECONDS] [--table]"
 
 type monitorCommandOptions struct {
-	reserve, recoverInput, compact bool
-	verify                         string
-	cwd                            string
-	terminals                      []string
-	adapter                        string
-	check                          bool
-	watch                          int
-	table                          bool
-	json                           bool
+	reserve, recoverInput, compact, focusOnce bool
+	verify, confirmFolded                     string
+	cwd                                       string
+	terminals                                 []string
+	adapter                                   string
+	check                                     bool
+	watch                                     int
+	table                                     bool
+	json                                      bool
 }
 
 func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
@@ -40,6 +40,14 @@ func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
 		case arg == "--compact":
 			opts.compact = true
 			opts.json = true
+		case arg == "--focus-once":
+			opts.focusOnce = true
+		case arg == "--confirm-folded":
+			if i+1 >= len(args) || opts.confirmFolded != "" || !strings.HasPrefix(args[i+1], "ctx_") {
+				return opts, fmt.Errorf(monitorCommandUsage)
+			}
+			i++
+			opts.confirmFolded = args[i]
 		case arg == "--recover":
 			opts.recoverInput = true
 		case arg == "--verify" || strings.HasPrefix(arg, "--verify="):
@@ -89,6 +97,12 @@ func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
 		}
 	}
 
+	if opts.focusOnce && opts.confirmFolded == "" {
+		return opts, fmt.Errorf(monitorCommandUsage)
+	}
+	if opts.confirmFolded != "" && (!opts.recoverInput || opts.confirmFolded != opts.verify) {
+		return opts, fmt.Errorf(monitorCommandUsage)
+	}
 	if opts.recoverInput && opts.verify == "" || opts.reserve && opts.verify != "" || opts.verify != "" && len(opts.terminals) != 1 {
 		return opts, fmt.Errorf(monitorCommandUsage)
 	}

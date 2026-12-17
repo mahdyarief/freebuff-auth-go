@@ -93,7 +93,7 @@ Missing evidence or unfamiliar log formats leave completion unconfirmed.
 Only if needed, append `--recover` to the verification command. The original
 coordinator must hold the lease and own the accepted dispatch. A verified
 visible draft matching the brief or a transient retry control can receive one
-Enter. Collapsed pastes, unclear identity, warnings, busy sessions, queues,
+Enter. By default, collapsed pastes, unclear identity, warnings, busy sessions, queues,
 expired timers and explicit service refusals block recovery. The attempt is recorded
 before sending, even if delivery fails. A folded attachment appears as `folded_draft` with action `inspect_draft`.
 During authorized recovery, the monitor checks up to three more times for
@@ -103,6 +103,32 @@ After Enter, up to three read-only observations check for progress.
 Only `working` or `dispatch_succeeded` confirms progress with exit 0.
 If progress remains uncertain, inspect the session without resending.
 An expired session needs a checkpoint and a new authorized session.
+
+### Explicit approval for a folded follow-up
+
+Only after the operator approves the specific hidden draft, the original
+coordinator can append `--confirm-folded ID` to `--verify ID --recover`.
+The two IDs must match. Never set this option by default or use it on a
+schedule. A single card, empty text field, matching preview and UTF-16 count
+are checked twice against the dispatch brief. These checks cannot distinguish
+different hidden text of the same length with the same prefix. Without
+approval, leave the card in place. The original lease, ownership, idle
+checks and one-attempt limit still apply.
+
+When the operator also approves a temporary focus change for that dispatch,
+add `--focus-once` to the confirmed recovery. A background Freebuff composer
+can accept pasted text while ignoring Enter. The monitor can send a terminal
+focus-in event without switching tabs. It samples the blinking cursor across
+a full cycle, checks the card again, and requires the cursor to be visible
+before sending Enter. It requests focus-out afterwards, including on a failed
+check, only for the same live terminal incarnation. `focus_restore=true`
+means the restore request was accepted. `focus_unconfirmed` blocks Enter.
+Do not retry or clear the attempt marker. Ordinary observation never sends focus.
+
+After Enter, `submission=unconfirmed` means there is no evidence yet of a task starting.
+`submission=observed` indicates working, dispatch success or a completed
+response pending verification. Check
+`progress` and do not repeat the request if delivery remains uncertain.
 
 ## Extension boundary
 

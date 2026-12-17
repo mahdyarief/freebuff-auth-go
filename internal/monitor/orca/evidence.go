@@ -47,6 +47,7 @@ func hasChild(id string) bool {
 	if err != nil || n <= 0 {
 		return true
 	}
+	samples := map[int]string{}
 	for _, pid := range children(n) {
 		// Freebuff keeps a terminal reset helper alive even before the first turn.
 		cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
@@ -56,9 +57,13 @@ func hasChild(id string) bool {
 				continue
 			}
 		}
-		return true
+		sample := helperSample(pid, 0)
+		if sample == "" {
+			return true
+		}
+		samples[pid] = sample
 	}
-	return false
+	return !idleHelpers(samples)
 }
 
 // Never authorize a collapsed paste by its character count or prefix.

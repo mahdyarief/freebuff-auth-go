@@ -368,6 +368,9 @@ func collect(rows []monitor.Session, cwd string, requested []string, read monito
 		if n := remainingSeconds(c.current.Remaining); n >= 0 {
 			r["remaining_seconds"] = n
 		}
+		if c.current.State == "folded_draft" {
+			r["input_cursor"] = c.current.Cursor
+		}
 		r["child_active"] = hasChild(id)
 		r["status"], r["reason"] = status, reason
 		r["dispatch_scope_complete"] = !l.partial
