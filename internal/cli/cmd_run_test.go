@@ -198,3 +198,66 @@ func TestReplaceContinueID(t *testing.T) {
 		}
 	}
 }
+
+// A live gateway claim blocks an explicit or default run, even with --force;
+// a plain CLI claim on the same account does not (same-account parallelism).
+func TestPrepareAccountRun_OnlyGatewayClaimsBlock(t *testing.T) {
+	_, cleanup := setupTestEnvWithAccounts(t, 2)
+	defer cleanup()
+	store := runs.NewStore()
+	other := os.Getppid() // another genuinely live pid
+
+	// Same-account CLI claim from a different live session must not block.
+	if err := store.Claim(runs.RunRecord{AccountKey: "key-a", PID: other, Owner: runs.OwnerCLI, SessionID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := registry.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareAccountRun(mgr, &state, "1"); err != nil {
+		t.Fatalf("CLI claim wrongly blocked run: %v", err)
+	}
+	_ = store.Stop(os.Getpid())
+
+	// A gateway claim blocks; --force does not override it. Gateway claims use
+	// <pid>-<session>.json, so this PID's own Stop never removes it.
+	if err := store.Claim(runs.RunRecord{AccountKey: "key-a", PID: other, Owner: runs.OwnerGateway, SessionID: "gw"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareAccountRun(mgr, &state, "1"); err == nil || !strings.Contains(err.Error(), "gateway") {
+		t.Fatalf("gateway claim not refused: %v", err)
+	}
+	err = Run([]string{"run", "-a", "1", "--force", "--", "--help"})
+	if err == nil || !strings.Contains(err.Error(), "gateway") {
+		t.Fatalf("--force must not bypass a gateway claim, got %v", err)
+	}
+}
+
+// Corrupt run records block an explicit run instead of being ignored.
+func TestPrepareAccountRun_RefusesUncertainClaims(t *testing.T) {
+	root, cleanup := setupTestEnvWithAccounts(t, 1)
+	defer cleanup()
+	runDir := filepath.Join(root, "run")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "7.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := registry.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareAccountRun(mgr, &state, "1"); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("corrupt claim not refused: %v", err)
+	}
+}

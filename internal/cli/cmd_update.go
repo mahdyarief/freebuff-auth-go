@@ -52,7 +52,7 @@ type updateCheck struct {
 // startUpdateCheck asks the registry in the background when the daily check is
 // due. It returns nil when checks are off or not applicable.
 func (a *App) startUpdateCheck(mgr *registry.Manager) *updateCheck {
-	if a.args[0] == "update" || a.args[0] == "upgrade" {
+	if a.args[0] == "update" || a.args[0] == "upgrade" || a.args[0] == "serve" {
 		return nil
 	}
 	if os.Getenv("FREEBUFF_AUTH_NO_UPDATE_CHECK") != "" || !update.Newer("999999.0.0", currentVersion()) {

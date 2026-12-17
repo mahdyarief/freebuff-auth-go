@@ -38,6 +38,7 @@ freebuff-auth  3 accounts · history per account
 - [Quick start](#quick-start)
 - [Everyday use](#everyday-use)
 - [Command reference](#command-reference)
+- [Gateway (local loopback; native by default)](#gateway-local-loopback-native-by-default)
 - [Configuration](#configuration)
 - [Scripting: JSON and exit codes](#scripting-json-and-exit-codes)
 - [Where your data lives](#where-your-data-lives)
@@ -65,6 +66,52 @@ freebuff-auth  3 accounts · history per account
   `--continue` see the same chats from every account.
 - **Safe by default.** A registry backup is taken before every change, tokens
   are never printed, logged or cached, and `--json` output is stable for scripts.
+
+## Gateway (local loopback; native by default)
+
+Quick start (native provider, loopback, keyless by default, port 8877):
+
+```bash
+freebuff-auth serve
+```
+
+Then point any OpenAI-compatible client at:
+
+- Base URL: `http://127.0.0.1:8877/v1`
+- Model: `freebuff-auto` (or an open model ID listed by `GET /v1/models`)
+
+Pick another loopback port with `--port N`; the client uses the same port.
+Keyless is the default (no local key file is created or read). Pass `--keyed`
+to require a local API key (`--keyless` is kept as an alias for the default;
+the two flags are mutually exclusive).
+
+`freebuff-auth serve` is an optional local loopback OpenAI-compatible gateway
+with JSON/SSE chat and a read-only `serve monitor`. Native Freebuff is the
+default provider (`--native` is kept as a flag alias); it serves `freebuff-auto`
+plus the open model IDs from the pinned account's read-only Freebuff catalog
+(`GET /v1/models`; listing spends nothing, and neither `GET /health` nor
+`GET /v1/models` activates a session). It reuses an existing authorized, active,
+idle Freebuff session first. With none, the first chat may make one admission
+attempt after a fresh balance read on the exclusive pinned account, and only
+with local interactive operator confirmation of the Freebucks spend on the serve
+terminal: no manual `run auto`, no silent spend, no headless approval, no forced
+takeover, and the provider may still refuse. The user picks the model ID in the
+chat client: an existing session's locked model must match, otherwise the
+request is rejected before spend; with no session, an explicit valid selection
+returns `409 session_start_required` and records `pending_model` in the monitor.
+It never purchases, saves a prompt, spoofs client/device identity, bypasses ads,
+restrictions or quota, or falls back to an external upstream.
+The multiplier is shown only when the catalog provides a known value; unknown
+pricing is not guessed. Whether the server supports third-party clients is
+unknown. Pass `--external` to opt in to an external OpenAI-compatible upstream
+configured with `FREEBUFF_GATEWAY_*`; external settings without `--external`
+and mixed `--native --external` flags are refused with a hint. Both paths fail
+closed and must not be used to bypass Freebuff Terms of Service. Local synthetic
+checks (curl, OpenAI Python 3.71.0, OpenCode v2.5.1) and monitor checks passed;
+a separate live Glyph Cluster test activated a session, but native chat
+returned HTTP 410 `update_required`. Activation can still spend Freebucks. See
+[docs/gateway.md](docs/gateway.md) for scope, usage, diagnostics, references and
+limits.
 
 ## Install
 
@@ -183,6 +230,7 @@ freebuff-auth list                     # accounts, Bucks/hours, running sessions
 freebuff-auth run -a work              # Freebuff as "work" in this terminal
 freebuff-auth run -a personal          # …and as "personal" in another one
 freebuff-auth run auto                 # idle account with 20+ Freebucks that resets soonest
+freebuff-auth run auto 5               # …with a fresh balance strictly above 5
 ```
 
 Already logged in with plain `freebuff`? Copy that profile in with
@@ -319,7 +367,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 |---|---|
 | `switch` (`use`) `[<query>] [--run] [--no-activate] [-- ARGS]` | Make an account active; without a query, open the picker |
 | `rotate [--run]` | Activate the next account in the list |
-| `run [auto \| -a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a` |
+| `run [auto [<threshold>] \| -a <query>] [--fork\|--force] [-- ARGS]` | Run Freebuff as the active account, or any account with `-a`. `auto` takes an optional nonnegative decimal threshold (default 20, quota-exempt counts); an explicit N requires a fresh known balance strictly above N |
 | `sessions [--idle\|--working]` | Freebuff processes started by freebuff-auth, working or idle |
 | `freebuff-switch [<query>] [--run] [--no-activate]` | Shortcut for `freebuff-auth switch` |
 

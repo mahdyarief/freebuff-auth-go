@@ -2,11 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
+	"path/filepath"
 	"strings"
 
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
 	"github.com/mahdyarief/freebuff-auth-go/internal/runs"
+	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
 // cmdRotate switches to the next account in registry order (round-robin).
@@ -97,6 +98,17 @@ func (a *App) cmdRemove(mgr *registry.Manager) error {
 		return err
 	}
 	acc := state.Accounts[idx]
+
+	// Take the shared ownership lock so a CLI run or gateway claim cannot land
+	// between the running check and the registry edit.
+	if err := mgr.EnsureRoot(); err != nil {
+		return err
+	}
+	lock, err := registry.Lock(filepath.Join(mgr.Root, ".run-auto.lock"))
+	if err != nil {
+		return fmt.Errorf("remove: taking the lock: %w", err)
+	}
+	defer lock.Release()
 
 	running, err := runs.NewStore().IsAccountRunning(acc.Key)
 	if err != nil {

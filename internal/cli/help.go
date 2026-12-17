@@ -25,10 +25,11 @@ const (
 	groupRun      = "Switch & run"
 	groupBucks    = "Freebucks"
 	groupHistory  = "Shared history"
+	groupServe    = "Gateway"
 	groupMaint    = "Maintenance"
 )
 
-var helpGroups = []string{groupAccounts, groupRun, groupBucks, groupHistory, groupMaint}
+var helpGroups = []string{groupAccounts, groupRun, groupBucks, groupHistory, groupServe, groupMaint}
 
 const queryNote = "<query> is an account number, alias, email or user id."
 
@@ -79,10 +80,10 @@ func Commands() []CommandHelp {
 			Examples: []string{"freebuff-auth switch", "freebuff-auth switch work --run"}},
 		{Name: "rotate", Group: groupRun, Args: "[--run]", Summary: "Activate the next account in the list",
 			Examples: []string{"freebuff-auth rotate --run"}},
-		{Name: "run", Group: groupRun, Args: "[auto | -a <query>] [--continue <chat-id>] [--fork|--force] [--no-credits] [-- <freebuff-args>]",
+		{Name: "run", Group: groupRun, Args: "[auto [<threshold>] | -a <query>] [--continue <chat-id>] [--fork|--force] [--no-credits] [-- <freebuff-args>]",
 			Summary: "Run Freebuff as the active account, or any account with -a",
 			Options: [][2]string{
-				{"auto", "Pick the idle account (no running session, 20+ Freebucks, fresh balance) whose daily pool resets soonest (parallel-safe)"},
+				{"auto [<threshold>]", "Pick the idle account (no running session, fresh balance) whose daily pool resets soonest (parallel-safe); default threshold 20 (quota-exempt counts); an explicit nonnegative decimal N needs a fresh known balance strictly above N"},
 				{"-a, --account <query>", "Run this account without touching global state (parallel-safe)"},
 				{"--continue <chat-id>", "Resume that chat (same as -- --continue <chat-id>); busy chats follow --fork/--force"},
 				{"--fork", "If the chat is open in another session, continue in a copy of it"},
@@ -90,7 +91,7 @@ func Commands() []CommandHelp {
 				{"--no-credits", "Skip the balance check in the banner"},
 			},
 			Notes:    []string{"While Freebuff runs, freebuff-auth watches its chats: if another session overwrites one, the overwritten version is saved as a new chat (see history conflicts)."},
-			Examples: []string{"freebuff-auth run", "freebuff-auth run -a work", "freebuff-auth run auto", "freebuff-auth run auto --continue <chat-id>", "freebuff-auth run -a personal -- --continue", "freebuff-auth run -a work --fork -- --continue <chat-id>"}},
+			Examples: []string{"freebuff-auth run", "freebuff-auth run -a work", "freebuff-auth run auto", "freebuff-auth run auto 5", "freebuff-auth run auto --continue <chat-id>", "freebuff-auth run -a personal -- --continue", "freebuff-auth run -a work --fork -- --continue <chat-id>"}},
 		{Name: "sessions", Group: groupRun, Args: "[--idle|--working]", Summary: "Freebuff processes started by freebuff-auth, working or idle",
 			Options: [][2]string{
 				{"--idle", "Show only idle sessions"},
@@ -123,6 +124,27 @@ func Commands() []CommandHelp {
 			Notes:    []string{"Only projects/ and message-history.json are shared; credentials and device keys never are."},
 			Examples: []string{"freebuff-auth history enable --yes", "freebuff-auth history status"}},
 
+		{Name: "serve", Group: groupServe, Args: "[--port N] [--host ADDR] [--keyed|--keyless] [--external] [--native] | monitor [--once] [--json]",
+			Summary: "Local OpenAI-compatible gateway (loopback only) and its read-only monitor",
+			Options: [][2]string{
+				{"--port N", "Listen port on loopback (default 8877)"},
+				{"--host ADDR", "Loopback bind address (default 127.0.0.1; 0.0.0.0 is refused)"},
+				{"--keyless", "No local API key (loopback only; the default; no key file is created or read)"},
+				{"--keyed", "Generate and require a local API key (opt in; --keyless is the default)"},
+				{"--external", "Opt in to the external OpenAI-compatible upstream (requires all FREEBUFF_GATEWAY_* settings)"},
+				{"--native", "Alias for the default: the built-in native Freebuff provider (existing authorized active idle session only)"},
+				{"monitor --once", "Print one snapshot of a running gateway"},
+				{"monitor --json", "Print one stable-key JSON snapshot (implies --once)"},
+			},
+			Notes: []string{
+				"Keyless is the default: no key is created or read. Pass --keyed to generate a local key in the auth home and print it once.",
+				"Native is the default provider. It refuses any FREEBUFF_GATEWAY_UPSTREAM_* variable, even if partial, and never falls back to an external upstream.",
+				"Pass --external to use an external OpenAI-compatible upstream, configured only with FREEBUFF_GATEWAY_UPSTREAM_URL (base ending /v1, https or loopback), FREEBUFF_GATEWAY_UPSTREAM_KEY and FREEBUFF_GATEWAY_MODEL.",
+				"--external cannot be combined with --native, and external settings without --external are refused with a hint.",
+				"--keyed and --keyless are mutually exclusive.",
+				"The monitor is local and read-only; Ctrl+C closes the monitor only, never the gateway.",
+			},
+			Examples: []string{"freebuff-auth serve", "freebuff-auth serve --keyed", "freebuff-auth serve --external", "freebuff-auth serve monitor --once", "freebuff-auth serve monitor --json"}},
 		{Name: "current", Group: groupMaint, Summary: "The active account"},
 		{Name: "status", Group: groupMaint, Summary: "All accounts plus running sessions"},
 		{Name: "paths", Aliases: []string{"path"}, Group: groupMaint, Args: "<query>", Summary: "Where an account's files live"},

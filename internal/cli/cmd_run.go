@@ -29,6 +29,19 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 	if auto {
 		start = 2
 	}
+	minBucks := float64(autoMinBucks)
+	explicitMin := false
+	if auto && len(a.args) > 2 {
+		next := a.args[2]
+		if next != "--" && next != "-a" && !strings.HasPrefix(next, "--") {
+			n, err := parseAutoThreshold(next)
+			if err != nil {
+				return err
+			}
+			minBucks, explicitMin = n, true
+			start = 3
+		}
+	}
 
 	for i := start; i < len(a.args); i++ {
 		arg := a.args[i]
@@ -46,7 +59,7 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			}
 			hasContinue = true
 			if i+1 >= len(a.args) || strings.HasPrefix(a.args[i+1], "-") || strings.TrimSpace(a.args[i+1]) == "" {
-				return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] --continue <chat-id>")
+				return fmt.Errorf("usage: freebuff-auth run [auto [<threshold>] | -a <account>] --continue <chat-id>")
 			}
 			i++
 			continueID = strings.TrimSpace(a.args[i])
@@ -59,7 +72,7 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			hasContinue = true
 			continueID = strings.TrimSpace(after)
 			if continueID == "" {
-				return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] --continue <chat-id>")
+				return fmt.Errorf("usage: freebuff-auth run [auto [<threshold>] | -a <account>] --continue <chat-id>")
 			}
 			continue
 		}
@@ -83,7 +96,10 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			freebuffArgs = rest
 			break
 		}
-		return fmt.Errorf("usage: freebuff-auth run [auto | -a <account>] [--continue <chat-id>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
+		if explicitMin && !strings.HasPrefix(arg, "-") {
+			return fmt.Errorf("run auto: pass the threshold once")
+		}
+		return fmt.Errorf("usage: freebuff-auth run [auto [<threshold>] | -a <account>] [--continue <chat-id>] [--fork|--force] [--no-credits] [-- <freebuff-args>]")
 	}
 	if hasContinue {
 		freebuffArgs = append([]string{"--continue", continueID}, freebuffArgs...)
@@ -94,22 +110,56 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 		return err
 	}
 
-	var acc *registry.Account
 	if auto && accountKey != "" {
 		return fmt.Errorf("usage: run auto picks the account itself; drop -a")
 	}
 	if auto {
-		if acc, err = a.pickAutoAccount(mgr, &state); err != nil {
+		acc, err := a.pickAutoAccount(mgr, &state, minBucks, explicitMin)
+		if err != nil {
 			return err
 		}
 		defer runs.NewStore().Stop(os.Getpid()) // drop the claim if runAccount fails early
 		// Like -a: never touch the active account, so parallel autos are safe.
 		return runAccount(mgr, acc, freebuffArgs, busy, false, checkBalance)
 	}
+	// One process runs one account; a prior run auto claim under this PID
+	// would now be stale and block this run, so take the lock first.
+	if err := mgr.EnsureRoot(); err != nil {
+		return err
+	}
+	lock, err := registry.Lock(filepath.Join(mgr.Root, ".run-auto.lock"))
+	if err != nil {
+		return fmt.Errorf("run: taking the lock: %w", err)
+	}
+
+	// Resolve and guard under the shared ownership lock so a concurrent run
+	// auto or gateway claim cannot land between the check and our claim.
+	acc, err := prepareAccountRun(mgr, &state, accountKey)
+	// Release before exec: holding it through Freebuff would block every
+	// other run auto and gateway claim for the whole session.
+	lock.Release()
+	if err != nil {
+		return err
+	}
+	// Drop this run's claim if runAccount fails before it records the details.
+	defer func() { _ = runs.NewStore().Stop(os.Getpid()) }()
+
+	// exec Freebuff outside the lock; the claim is already persisted.
+	return runAccount(mgr, acc, freebuffArgs, busy, accountKey == "", checkBalance)
+}
+
+// prepareAccountRun resolves the target account and refuses it while a live
+// gateway claim holds it, then persists this run's claim. Only gateway claims
+// block: the native gateway reuses one authorized session per account, so a
+// second CLI session on it would corrupt that session. CLI runs on the same
+// account stay allowed (same-account parallelism, --fork and on_busy_chat keep
+// working. The caller holds .run-auto.lock.
+func prepareAccountRun(mgr *registry.Manager, state *registry.State, accountKey string) (*registry.Account, error) {
+	var acc *registry.Account
 	if accountKey != "" {
-		idx, err := registry.ResolveIndex(&state, accountKey)
+		idx, err := registry.ResolveIndex(state, accountKey)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		acc = &state.Accounts[idx]
 	} else {
@@ -120,11 +170,55 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 			}
 		}
 		if acc == nil {
-			return fmt.Errorf("no active account")
+			return nil, fmt.Errorf("no active account")
 		}
 	}
 
-	return runAccount(mgr, acc, freebuffArgs, busy, accountKey == "", checkBalance)
+	store := runs.NewStore()
+	// This PID's own earlier claim only reflects a previous run; drop it so a
+	// reused process is not blocked by itself.
+	if err := store.Stop(os.Getpid()); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("checking running sessions: %w", err)
+	}
+	if pid, err := gatewayClaimHolder(store, acc.Key); err != nil {
+		return nil, err
+	} else if pid != 0 {
+		// --force does not override: the gateway owns this session.
+		return nil, fmt.Errorf("account %s is held by the running gateway (pid %d); stop it first", registry.Sanitize(acc.Email), pid)
+	}
+	// Fail closed on unreadable claims: one may be a gateway claim we cannot
+	// attribute to an account.
+	if store.HasUncertainClaims() {
+		return nil, fmt.Errorf("run: damaged run records in %s; inspect and clear them first", filepath.Join(mgr.Root, "run"))
+	}
+
+	cwd, _ := os.Getwd()
+	rec := runs.RunRecord{
+		AccountKey: acc.Key,
+		PID:        os.Getpid(),
+		CWD:        cwd,
+		Owner:      runs.OwnerCLI,
+		SessionID:  runs.NewSessionID(),
+		State:      runs.StateWorking,
+	}
+	if err := store.Claim(rec); err != nil {
+		return nil, fmt.Errorf("recording run: %w", err)
+	}
+	return acc, nil
+}
+
+// gatewayClaimHolder returns the pid of a live gateway claim on accKey, or 0.
+func gatewayClaimHolder(store *runs.Store, accKey string) (int, error) {
+	live, err := store.List()
+	if err != nil {
+		return 0, fmt.Errorf("checking running sessions: %w", err)
+	}
+	for _, r := range live {
+		if r.Owner == runs.OwnerGateway && r.AccountKey == accKey {
+			return r.PID, nil
+		}
+	}
+	return 0, nil
 }
 
 // runAccount validates the profile, records the session and execs Freebuff.

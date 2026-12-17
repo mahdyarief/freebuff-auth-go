@@ -1,6 +1,8 @@
 package runs
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,7 +20,21 @@ var _ = runtime.GOOS
 var _ = fmt.Sprintf
 var _ = strconv.Itoa
 
-// RunRecord is a single run session.
+// Session owners. Legacy records without an owner are treated as externally
+// owned (a CLI session or a user-started run) and are never taken over.
+const (
+	OwnerCLI     = "cli"
+	OwnerGateway = "gateway"
+	StateWorking = "working"
+	StateIdle    = "idle"
+	StateUnknown = "unknown"
+	StateExpired = "expired"
+	Quarantined  = "quarantined"
+)
+
+// RunRecord is a single run session. One PID can own several gateway sessions;
+// gateway claims use <pid>-<session_id>.json so they never overwrite each
+// other, while CLI runs keep the legacy <pid>.json name.
 type RunRecord struct {
 	AccountKey string `json:"account_key"`
 	PID        int    `json:"pid"`
@@ -26,11 +42,53 @@ type RunRecord struct {
 	CWD        string `json:"cwd"`
 	ArgsHash   string `json:"args_hash,omitempty"`
 	ChatID     string `json:"chat_id,omitempty"`
+	Owner      string `json:"owner,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	Model      string `json:"model,omitempty"`
+	ExpiresAt  string `json:"expires_at,omitempty"`
+	State      string `json:"state,omitempty"`
 }
 
 func (r RunRecord) Path() string {
-	return filepath.Join(r.dir(), fmt.Sprintf("%d.json", r.PID))
+	return filepath.Join(r.dir(), recordFileName(r))
 }
+
+// recordFileName selects the claim file name. Gateway claims with a session id
+// get their own file so one gateway PID can hold several sessions.
+func recordFileName(r RunRecord) string {
+	if r.Owner == OwnerGateway && r.SessionID != "" {
+		return fmt.Sprintf("%d-%s.json", r.PID, safeSessionID(r.SessionID))
+	}
+	return fmt.Sprintf("%d.json", r.PID)
+}
+
+func safeSessionID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "session"
+	}
+	return b.String()
+}
+
+// NewSessionID returns a unique, URL/file-safe session identifier.
+func NewSessionID() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("s-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf[:])
+}
+
+// IsGateway reports whether the record is a gateway-owned claim.
+func (r RunRecord) IsGateway() bool { return r.Owner == OwnerGateway }
+
+// IsExternallyOwned reports whether the record is legacy or non-gateway owned.
+func (r RunRecord) IsExternallyOwned() bool { return r.Owner != OwnerGateway }
 
 func (r RunRecord) dir() string { return runDir() }
 
@@ -55,6 +113,15 @@ func NewStore() *Store {
 	return &Store{root: runDir()}
 }
 
+// NewStoreAt returns the run store rooted at an explicit auth home. It lets
+// the gateway scheduler use the home passed to it instead of the process env.
+func NewStoreAt(home string) *Store {
+	if home == "" {
+		return &Store{}
+	}
+	return &Store{root: filepath.Join(home, "run")}
+}
+
 func (s *Store) dir() string { return s.root }
 
 // EnsureRoot creates the run directory (0700) if needed.
@@ -77,7 +144,9 @@ func ensureRunDir(path string) error {
 	return nil
 }
 
-// Start creates a run record and writes run/<pid>.json.
+// Start creates a run record and writes run/<pid>.json. If an earlier claim
+// for the same CLI PID exists (run auto claims the account before runAccount
+// records the details), its owner and session id are preserved.
 func (s *Store) Start(accKey string, pid int, cwd, argsHash, chatID string) error {
 	if err := s.EnsureRoot(); err != nil {
 		return err
@@ -90,19 +159,189 @@ func (s *Store) Start(accKey string, pid int, cwd, argsHash, chatID string) erro
 		ArgsHash:   argsHash,
 		ChatID:     chatID,
 	}
-	data, err := json.Marshal(r)
+	if prev, ok := s.readFile(filepath.Join(s.root, fmt.Sprintf("%d.json", pid))); ok {
+		if r.Owner == "" {
+			r.Owner = prev.Owner
+		}
+		if r.SessionID == "" {
+			r.SessionID = prev.SessionID
+		}
+		if r.Model == "" {
+			r.Model = prev.Model
+		}
+		if r.ExpiresAt == "" {
+			r.ExpiresAt = prev.ExpiresAt
+		}
+		if r.State == "" {
+			r.State = prev.State
+		}
+	}
+	return s.writeRecord(r)
+}
+
+// Claim persists a claim record (owner, account, process, session id) before
+// any lock is released. It is the shared write used by run auto and gateway.
+func (s *Store) Claim(rec RunRecord) error {
+	if err := s.EnsureRoot(); err != nil {
+		return err
+	}
+	if rec.PID <= 0 {
+		return fmt.Errorf("claim requires a positive pid")
+	}
+	if rec.SessionID == "" {
+		rec.SessionID = NewSessionID()
+	}
+	if rec.StartedAt == "" {
+		rec.StartedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	return s.writeRecord(rec)
+}
+
+// Update rewrites an existing claim record atomically.
+func (s *Store) Update(rec RunRecord) error {
+	if err := s.EnsureRoot(); err != nil {
+		return err
+	}
+	return s.writeRecord(rec)
+}
+
+// Release removes one claim record.
+func (s *Store) Release(rec RunRecord) error {
+	err := os.Remove(filepath.Join(s.root, recordFileName(rec)))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) writeRecord(rec RunRecord) error {
+	data, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(s.root, fmt.Sprintf("%d.json", pid))
-	return writeRunFile(path, data)
+	return writeRunFile(filepath.Join(s.root, recordFileName(rec)), data)
 }
 
-// Stop removes run/<pid>.json.
+func (s *Store) readFile(path string) (RunRecord, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return RunRecord{}, false
+	}
+	var r RunRecord
+	if err := json.Unmarshal(data, &r); err != nil {
+		return RunRecord{}, false
+	}
+	return r, true
+}
+
+// Stop removes run/<pid>.json. Gateway session claims use their own files and
+// are removed with Release/StopSession.
 func (s *Store) Stop(pid int) error {
 	path := filepath.Join(s.root, fmt.Sprintf("%d.json", pid))
 	return os.Remove(path)
+}
+
+// StopSession removes one gateway claim file.
+func (s *Store) StopSession(pid int, sessionID string) error {
+	path := filepath.Join(s.root, recordFileName(RunRecord{Owner: OwnerGateway, PID: pid, SessionID: sessionID}))
+	err := os.Remove(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// Quarantine marks a claim as uncertain so it is never reused. The record is
+// kept (with State=quarantined) for operator visibility and later reconciliation.
+func (s *Store) Quarantine(rec RunRecord) error {
+	rec.State = Quarantined
+	return s.Update(rec)
+}
+
+// HasUncertainClaims reports claim files that cannot be attributed to an
+// account: unreadable/corrupt JSON and files moved aside as .quarantine. These
+// must block admission (fail closed) rather than be ignored.
+func (s *Store) HasUncertainClaims() bool {
+	if s.root == "" {
+		return false
+	}
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		// Fail closed: a missing run dir has no claims, but any other read
+		// failure (e.g. root is a file) may hide one.
+		return !os.IsNotExist(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".quarantine") {
+			return true
+		}
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.root, name))
+		if err != nil {
+			return true
+		}
+		var r RunRecord
+		if err := json.Unmarshal(data, &r); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ReconcileResult reports what a reconciliation changed.
+type ReconcileResult struct {
+	Released    []RunRecord
+	Quarantined []RunRecord
+}
+
+// Reconcile releases proven stale claims (dead process) once, and moves
+// unreadable claim files to a quarantine suffix instead of silently reusing
+// them. Live uncertain gateway claims are reported as quarantined but left for
+// the scheduler's recovery rules.
+func (s *Store) Reconcile() (ReconcileResult, error) {
+	var res ReconcileResult
+	if s.root == "" {
+		return res, nil
+	}
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return res, nil
+		}
+		return res, err
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(s.root, e.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var r RunRecord
+		if err := json.Unmarshal(data, &r); err != nil {
+			qpath := path + ".quarantine"
+			if os.Rename(path, qpath) == nil {
+				res.Quarantined = append(res.Quarantined, RunRecord{SessionID: e.Name(), State: Quarantined})
+			}
+			continue
+		}
+		if !s.isAlive(r.PID) {
+			if os.Remove(path) == nil {
+				res.Released = append(res.Released, r)
+			}
+			continue
+		}
+		if r.State == Quarantined {
+			res.Quarantined = append(res.Quarantined, r)
+		}
+	}
+	return res, nil
 }
 
 // List returns all live run records whose PID is still running.
