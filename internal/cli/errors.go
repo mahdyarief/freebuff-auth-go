@@ -44,6 +44,9 @@ func ExitCodeFor(err error) int {
 	if err == nil {
 		return ExitOK
 	}
+	if m, ok := err.(monitorExit); ok {
+		return int(m)
+	}
 	msg := err.Error()
 	switch {
 	case IsUsageError(msg):

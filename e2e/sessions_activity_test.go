@@ -147,6 +147,31 @@ func TestSessionsActivityE2E(t *testing.T) {
 		t.Fatalf("active_chat_id must be set: %+v", got)
 	}
 
+	// The local monitor reuses activity attribution without account or chat data.
+	t.Setenv("ORCA_AGENT_SESSION_ID", "")
+	t.Setenv("ORCA_TERMINAL_HANDLE", "")
+	report := e.mustRun("monitor", "--json")
+	var snapshot struct {
+		OK   bool
+		Data struct {
+			Total   int
+			Results []sessJSON
+		}
+	}
+	if err := json.Unmarshal([]byte(report), &snapshot); err != nil || !snapshot.OK || snapshot.Data.Total != 2 {
+		t.Fatalf("monitor response: %s (%v)", report, err)
+	}
+	observed := map[int]string{}
+	for _, r := range snapshot.Data.Results {
+		if r.AccountKey != "" || r.ActiveChatID != "" || r.LastActivityAt == "" {
+			t.Fatal("unexpected monitor fields")
+		}
+		observed[r.PID] = r.State
+	}
+	if observed[idle.PID] != "idle" || observed[work.PID] != "working" {
+		t.Fatalf("monitor states: %v", observed)
+	}
+
 	// Filters: --idle lists only the idle pid, --working only the working pid.
 	idleOnly := sessionsList(t, e, "--idle")
 	if len(idleOnly) != 1 || idleOnly[0].PID != idle.PID {

@@ -15,6 +15,9 @@ import (
 // fits, a next step. With --json it stays a single plain line (stdout already
 // carries the JSON document when the command produced one).
 func PrintError(err error, args []string) {
+	if _, ok := err.(monitorExit); ok {
+		return
+	}
 	if err == nil {
 		return
 	}

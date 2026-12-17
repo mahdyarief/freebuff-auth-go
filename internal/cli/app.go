@@ -62,7 +62,7 @@ func Run(args []string) error {
 	// The daily npm version check runs beside the command and reports after it.
 	// `serve` (and `serve monitor`) skips the check so the server starts promptly.
 	var check *updateCheck
-	if app.args[0] != "serve" {
+	if app.args[0] != "serve" && app.args[0] != "monitor" {
 		check = app.startUpdateCheck(mgr)
 	}
 	err = app.dispatch(mgr)
@@ -126,6 +126,8 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdExport(mgr)
 	case "relogin":
 		return a.cmdRelogin(mgr)
+	case "monitor":
+		return a.cmdMonitor()
 	case "serve":
 		return a.cmdServe(mgr)
 	default:

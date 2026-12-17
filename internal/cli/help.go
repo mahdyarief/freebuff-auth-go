@@ -168,6 +168,16 @@ func Commands() []CommandHelp {
 				{"--auto on|off", "Install new releases automatically after a command (default off)"},
 			},
 			Examples: []string{"freebuff-auth update", "freebuff-auth update --check", "freebuff-auth update --auto on"}},
+		{Name: "monitor", Group: groupMaint, Args: "[--cwd DIR] [--terminal NAME]... [--check] [--watch SECONDS] [--table]",
+			Summary: "Inspect sessions and terminal readiness without sending input",
+			Options: [][2]string{
+				{"--cwd DIR", "Project directory to monitor (absolute path used)"},
+				{"--terminal NAME", "Terminal or Orca handle to include (repeatable)"},
+				{"--check", "Exit 1 when not ready; requires --cwd and --terminal"},
+				{"--watch SECONDS", "Refresh every N seconds (N >= 5); not with --check"},
+				{"--table", "Render the default table output"},
+			},
+			Examples: []string{"freebuff-auth monitor", "freebuff-auth monitor --cwd /work --terminal term_example --check --json"}},
 		{Name: "version", Group: groupMaint, Summary: "Version, commit and platform (also --version, -V)"},
 		{Name: "help", Group: groupMaint, Args: "[<command>]", Summary: "This overview, or one command's details"},
 	}

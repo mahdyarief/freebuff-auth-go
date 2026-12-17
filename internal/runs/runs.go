@@ -346,6 +346,15 @@ func (s *Store) Reconcile() (ReconcileResult, error) {
 
 // List returns all live run records whose PID is still running.
 func (s *Store) List() ([]RunRecord, error) {
+	return s.list(true)
+}
+
+// Snapshot skips stale entries without deleting them.
+func (s *Store) Snapshot() ([]RunRecord, error) {
+	return s.list(false)
+}
+
+func (s *Store) list(prune bool) ([]RunRecord, error) {
 	if s.root == "" {
 		return nil, nil
 	}
@@ -370,7 +379,9 @@ func (s *Store) List() ([]RunRecord, error) {
 			continue
 		}
 		if !s.isAlive(r.PID) {
-			_ = os.Remove(filepath.Join(s.root, e.Name()))
+			if prune {
+				_ = os.Remove(filepath.Join(s.root, e.Name()))
+			}
 			continue
 		}
 		out = append(out, r)
