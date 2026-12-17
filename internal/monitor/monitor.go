@@ -10,6 +10,8 @@ import (
 )
 
 type Session struct {
+	LogPath                                           string `json:"-"`
+	FreebuffPID                                       int    `json:"-"`
 	PID                                               int
 	CWD, Started, Last, State, Reason, Model, Expires string
 	Gateway                                           bool

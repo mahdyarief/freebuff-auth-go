@@ -24,12 +24,12 @@ func Identity(r map[string]any) string {
 }
 
 type evidence struct {
-	Dispatch struct{ ID, RunID, DispatchedAt, Status, AssigneeHandle string }
+	Dispatch struct{ ID, RunID, DispatchedAt, Status, AssigneeHandle, TaskID, LastFailure, CompletedAt string }
 	Worker   struct{ DispatchID, AgentTerminalHandle, Stage, State string }
 	Terminal struct{ Handle, IncarnationID string }
 }
 
-func verify(q query, r map[string]any, id string) (time.Time, bool) {
+func verify(q query, r map[string]any, id string, read monitor.Source) (time.Time, bool) {
 	var d evidence
 	if !dispatchPattern.MatchString(id) || q(&d, "orchestration", "worker-show", "--dispatch", id, "--full") != nil {
 		return time.Time{}, false
@@ -52,6 +52,10 @@ func verify(q query, r map[string]any, id string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	ids, _ := r["dispatches"].([]string)
+	if completionCandidate(d, r, ids) && completedTurn(read, r, d, since) {
+		r["progress"] = "completed_unreported"
+		return since, false
+	}
 	// A later turn on this terminal cannot prove delivery for an old dispatch.
 	if r["dispatch_scope_complete"] != true || len(ids) != 1 || ids[0] != id || d.Worker.Stage != "input_accepted" || d.Dispatch.Status != "dispatched" {
 		r["progress"] = "unconfirmed"
@@ -124,7 +128,7 @@ func Verify(root string, r map[string]any, id string, recoverInput bool, read mo
 }
 
 func verifyWith(root string, r map[string]any, id string, recoverInput bool, read monitor.Source, q query, valid func(int, string, string) bool, send func(string) error) (bool, error) {
-	since, owned := verify(q, r, id)
+	since, owned := verify(q, r, id, read)
 	if since.IsZero() {
 		r["progress"] = "unknown"
 	}
@@ -149,7 +153,7 @@ func verifyWith(root string, r map[string]any, id string, recoverInput bool, rea
 	if q(&inbox, "orchestration", "inbox", "--terminal", h) != nil || inbox.Messages == nil || len(inbox.Messages) > 0 {
 		return false, nil
 	}
-	if t, ok := verify(q, r, id); !ok || !t.Equal(since) {
+	if t, ok := verify(q, r, id, read); !ok || !t.Equal(since) {
 		return false, nil
 	}
 	list, err := inventory(q)

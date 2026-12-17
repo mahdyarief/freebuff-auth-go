@@ -157,6 +157,7 @@ func Detect(in Input, tree ProcTree, peers int, now time.Time) Result {
 		LastActivityAt: newest.TS,
 		ChatID:         chosen.chatID,
 		FreebuffPID:    newest.PID,
+		LogPath:        chosen.path,
 		Reason:         reason,
 	}
 }

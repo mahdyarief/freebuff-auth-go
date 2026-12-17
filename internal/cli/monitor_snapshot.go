@@ -47,6 +47,7 @@ func monitorSessions() ([]monitor.Session, error) {
 			a := acts[r.PID]
 			s.State = string(a.State)
 			s.Reason = a.Reason
+			s.LogPath, s.FreebuffPID = a.LogPath, a.FreebuffPID
 			if !a.LastActivityAt.IsZero() {
 				s.Last = a.LastActivityAt.UTC().Format(time.RFC3339)
 			}

@@ -108,7 +108,9 @@ func observeMonitor(o monitorCommandOptions) (map[string]any, int, error) {
 		}
 		r["action"] = monitor.Action(r)
 		if o.verify != "" {
-			if r["progress"] != "unconfirmed" {
+			if r["progress"] == "completed_unreported" {
+				r["action"] = "verify_result"
+			} else if r["progress"] != "unconfirmed" {
 				r["action"] = r["progress"]
 			}
 			r["reuse_eligible"] = false

@@ -77,6 +77,19 @@ and 2 for unknown evidence. A finished turn alone can also reflect a failed
 request or session expiry. Check the outcome separately. Two and five minutes
 of inactivity prompt inspection. An active child process warrants waiting.
 
+When a worker returns a final answer without a recorded completion,
+`--verify` can return `progress=completed_unreported` and
+`action=verify_result` (exit 1). Review the answer and acceptance tests before
+closing the item. Do not resend the prompt. This signal neither sends
+`worker_done` nor changes the dispatch outcome. It also works for a recently
+abandoned dispatch if the answer predates abandonment and the same session
+has not moved on. A normal reported success remains `dispatch_succeeded`.
+
+The Orca adapter checks the latest 4 MiB of the attributed Freebuff log for
+a nonempty final response and successful turn boundary matching the terminal,
+task, dispatch, process and time window. It emits no prompt, answer or log path.
+Missing evidence or unfamiliar log formats leave completion unconfirmed.
+
 Only if needed, append `--recover` to the verification command. The original
 coordinator must hold the lease and own the accepted dispatch. A verified
 visible draft matching the brief or a transient retry control can receive one

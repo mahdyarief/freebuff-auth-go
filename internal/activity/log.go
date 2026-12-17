@@ -36,6 +36,7 @@ type Result struct {
 	LastActivityAt time.Time
 	ChatID         string
 	FreebuffPID    int
+	LogPath        string `json:"-"`
 	Reason         string
 }
 
