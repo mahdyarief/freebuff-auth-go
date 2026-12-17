@@ -13,6 +13,8 @@ type Session struct {
 	PID                                               int
 	CWD, Started, Last, State, Reason, Model, Expires string
 	Gateway                                           bool
+	CreditKnown                                       bool
+	Credits                                           float64
 }
 
 type Source func() ([]Session, error)
@@ -32,6 +34,9 @@ func Canonical(path string) string {
 
 func (s Session) Row() map[string]any {
 	row := map[string]any{"pid": s.PID, "cwd": s.CWD, "state": s.State, "status": s.State, "started_at": s.Started}
+	if s.CreditKnown {
+		row["credits"] = s.Credits
+	}
 	if s.Last != "" {
 		row["last_activity_at"] = s.Last
 	}

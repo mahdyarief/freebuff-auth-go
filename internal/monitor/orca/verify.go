@@ -1,0 +1,193 @@
+package orca
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mahdyarief/freebuff-auth-go/internal/monitor"
+)
+
+var dispatchPattern = regexp.MustCompile(`^ctx_[a-zA-Z0-9_-]+$`)
+
+func Identity(r map[string]any) string {
+	info, _ := r["terminal_info"].(map[string]any)
+	if info["incarnation_id"] == nil || r["pid"] == nil {
+		return ""
+	}
+	return fmt.Sprint(r["pid"], "/", r["started_at"], "/", info["incarnation_id"], "/", r["cwd"])
+}
+
+type evidence struct {
+	Dispatch struct{ ID, RunID, DispatchedAt, Status, AssigneeHandle string }
+	Worker   struct{ DispatchID, AgentTerminalHandle, Stage, State string }
+	Terminal struct{ Handle, IncarnationID string }
+}
+
+func verify(q query, r map[string]any, id string) (time.Time, bool) {
+	var d evidence
+	if !dispatchPattern.MatchString(id) || q(&d, "orchestration", "worker-show", "--dispatch", id, "--full") != nil {
+		return time.Time{}, false
+	}
+	info, _ := r["terminal_info"].(map[string]any)
+	if d.Dispatch.ID != id || d.Worker.DispatchID != id || d.Worker.AgentTerminalHandle != r["terminal"] || d.Dispatch.AssigneeHandle != r["terminal"] || d.Terminal.Handle != r["terminal"] || d.Terminal.IncarnationID != info["incarnation_id"] || Identity(r) == "" {
+		return time.Time{}, false
+	}
+	since, err := time.Parse("2006-01-02 15:04:05", d.Dispatch.DispatchedAt)
+	if err != nil {
+		since, err = time.Parse(time.RFC3339Nano, d.Dispatch.DispatchedAt)
+	}
+	if err != nil {
+		return time.Time{}, false
+	}
+	r["dispatch_stage"] = d.Worker.Stage
+	r["dispatch_state"] = d.Worker.State
+	started, err := time.Parse(time.RFC3339Nano, fmt.Sprint(r["started_at"]))
+	if err != nil || since.Before(started.Truncate(time.Second)) || since.After(time.Now()) {
+		return time.Time{}, false
+	}
+	ids, _ := r["dispatches"].([]string)
+	// A later turn on this terminal cannot prove delivery for an old dispatch.
+	if r["dispatch_scope_complete"] != true || len(ids) != 1 || ids[0] != id || d.Worker.Stage != "input_accepted" || d.Dispatch.Status != "dispatched" {
+		r["progress"] = "unconfirmed"
+		if len(ids) == 0 && d.Worker.State == "succeeded" && d.Worker.Stage == "settled" {
+			r["progress"] = "dispatch_succeeded"
+		}
+		return since, false
+	}
+	r["progress"] = monitor.Progress(r, since, time.Now())
+	if r["status"] == "retry_prompt" || r["status"] == "draft_or_dialog" || r["dialog_signal"] == true || r["queue_signal"] == true || r["screen"] == "expired" || r["screen"] == "credits_exhausted" {
+		r["progress"] = "unconfirmed"
+	}
+	var run struct{ RunID string }
+	owned := d.Dispatch.RunID != "" && q(&run, "orchestration", "run-current") == nil && run.RunID == d.Dispatch.RunID
+	return since, owned && d.Worker.Stage == "input_accepted" && d.Worker.State == "ready" && d.Dispatch.Status == "dispatched"
+}
+
+func safeInput(r map[string]any, id string) bool {
+	ids, _ := r["dispatches"].([]string)
+	model, _ := r["model"].(string)
+	if n, known := r["credits"].(float64); known && n <= 0 && !monitor.Unmetered(model) {
+		return false
+	}
+	return len(ids) == 1 && ids[0] == id && r["dispatch_scope_complete"] == true &&
+		r["mail_count"] == 0 && r["state"] == "idle" && r["model"] == "Glyph Cluster" &&
+		r["queue_signal"] == false && r["dialog_signal"] == false && r["child_active"] == false &&
+		(r["status"] == "draft_or_dialog" || r["status"] == "retry_prompt") && r["status"] == r["screen"]
+}
+
+func matches(q query, r map[string]any, id string, s screen, since time.Time) bool {
+	if s.Model != "Glyph Cluster" || s.State != r["screen"] || s.Queued || s.Dialog || (!s.Untimed && remainingSeconds(s.Remaining) <= 0) || s.ContextUsed >= 100 {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339Nano, fmt.Sprint(r["last_activity_at"]))
+	if err != nil {
+		return false
+	}
+	if s.State == "retry_prompt" {
+		return s.Draft == "empty" && last.After(since) && last.Before(time.Now())
+	}
+	if s.State != "draft_or_dialog" || s.InputHash == "" || !last.Before(since) {
+		return false
+	}
+	var b struct{ DispatchID, Preamble string }
+	return q(&b, "orchestration", "brief", "--dispatch", id) == nil && b.DispatchID == id && s.InputHash == composerHash(strings.Split(b.Preamble, "\n"))
+}
+
+// Verify reports progress without input unless recovery was explicitly requested.
+// A live lease from before the dispatch, current run, and two consistent reads
+// are required. The persistent attempt fence survives ambiguous CLI failures.
+func Verify(root string, r map[string]any, id string, recoverInput bool, read monitor.Source) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	return verifyWith(root, r, id, recoverInput, read, orcaQuery(ctx), func(pid int, h, cwd string) bool {
+		process := identity(monitor.Session{PID: pid, CWD: cwd})
+		return handle(pid) == h && process != "" && !hasChild(process)
+	}, func(h string) error {
+		bin := os.Getenv("ORCA_CLI_COMMAND")
+		if bin == "" {
+			bin = "orca"
+		}
+		// Same executable as the validated query. No prompt text, no retries.
+		cmd := exec.CommandContext(ctx, bin, "terminal", "send", "--terminal", h, "--text", "\r")
+		cmd.WaitDelay = time.Second
+		if cmd.Run() != nil {
+			return errors.New("Enter delivery uncertain; do not repeat")
+		}
+		return nil
+	})
+}
+
+func verifyWith(root string, r map[string]any, id string, recoverInput bool, read monitor.Source, q query, valid func(int, string, string) bool, send func(string) error) (bool, error) {
+	since, owned := verify(q, r, id)
+	if since.IsZero() {
+		r["progress"] = "unknown"
+	}
+	if !recoverInput {
+		return false, nil
+	}
+	r["recovery"] = "blocked"
+	if !owned || !safeInput(r, id) {
+		return false, nil
+	}
+	h := r["terminal"].(string)
+	owner := os.Getenv("ORCA_AGENT_SESSION_ID")
+	l, err := monitor.ReadLease(root, h)
+	if err != nil || !l.Allows(owner, Identity(r), time.Now()) || since.Before(l.Created.Truncate(time.Second)) {
+		return false, nil
+	}
+	a := readScreen(q, h)
+	if !matches(q, r, id, a, since) {
+		return false, nil
+	}
+	var inbox struct{ Messages []any }
+	if q(&inbox, "orchestration", "inbox", "--terminal", h) != nil || inbox.Messages == nil || len(inbox.Messages) > 0 {
+		return false, nil
+	}
+	if t, ok := verify(q, r, id); !ok || !t.Equal(since) {
+		return false, nil
+	}
+	list, err := inventory(q)
+	if err != nil || list[h].problem() != "" || list[h].IncarnationID != r["terminal_info"].(map[string]any)["incarnation_id"] {
+		return false, nil
+	}
+	ledger := ledger{ids: map[string][]string{h: {}}, details: map[string][]worker{}}
+	if ledger.dispatches(q, false) != nil || ledger.partial || len(ledger.ids[h]) != 1 || ledger.ids[h][0] != id {
+		return false, nil
+	}
+	pid := r["pid"].(int)
+	if !valid(pid, h, r["cwd"].(string)) {
+		return false, nil
+	}
+	b := readScreen(q, h)
+	if a.InputHash != b.InputHash || !matches(q, r, id, b, since) || !l.Allows(owner, Identity(r), time.Now()) {
+		return false, nil
+	}
+	sessions, err := read()
+	if err != nil || !stillIdle(sessions, r) {
+		return false, nil
+	}
+	if err := monitor.ClaimAttempt(root, id); err != nil {
+		r["recovery"] = "attempt_locked"
+		return false, nil
+	}
+	if err := send(h); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func stillIdle(sessions []monitor.Session, r map[string]any) bool {
+	model, _ := r["model"].(string)
+	for _, s := range sessions {
+		if s.PID == r["pid"] {
+			return !s.Gateway && s.Started == r["started_at"] && s.CWD == r["cwd"] && s.Last == r["last_activity_at"] && s.State == "idle" && s.Row()["status"] == "idle" && (!s.CreditKnown || s.Credits > 0 || monitor.Unmetered(model))
+		}
+	}
+	return false
+}

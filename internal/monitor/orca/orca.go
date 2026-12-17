@@ -195,6 +195,8 @@ func (c candidate) status(now monitor.Session, id string, ids []string) string {
 		return "changed"
 	case now.State == "working":
 		return "busy"
+	case now.Row()["status"] == "expired":
+		return "expired"
 	case now.State != "idle":
 		return "unknown"
 	case c.current.State != "idle":
@@ -353,6 +355,20 @@ func collect(rows []monitor.Session, cwd string, requested []string, read monito
 		case status == "ready":
 			reason = "verified_idle"
 		}
+		if status == "ready" && now.CreditKnown && now.Credits <= 0 && !monitor.Unmetered(c.current.Model) {
+			status, reason = "credits_exhausted", "credits_exhausted"
+		}
+		if status == "ready" && c.current.ContextUsed >= 100 {
+			status, reason = "context_full", "context_full"
+		}
+		if c.current.ContextUsed >= 0 {
+			r["context_used_pct"] = c.current.ContextUsed
+			r["context_free_pct"] = 100 - c.current.ContextUsed
+		}
+		if n := remainingSeconds(c.current.Remaining); n >= 0 {
+			r["remaining_seconds"] = n
+		}
+		r["child_active"] = hasChild(id)
 		r["status"], r["reason"] = status, reason
 		r["dispatch_scope_complete"] = !l.partial
 		r["dispatch_details"] = append([]worker{}, l.details[h]...)

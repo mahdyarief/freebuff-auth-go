@@ -276,31 +276,14 @@ func runAccount(mgr *registry.Manager, acc *registry.Account, freebuffArgs []str
 	pid := os.Getpid()
 	layout := history.Layout{Home: mgr.Root}
 
-	// Two sessions writing the same chat overwrite each other's transcript.
-	chatID := continuedChatID(freebuffArgs)
-	if chatID != "" && busy != config.BusyForce {
-		holder, err := chatHolder(store, chatID, pid)
-		if err != nil {
-			return err
-		}
-		if holder != 0 {
-			if busy != config.BusyFork {
-				return fmt.Errorf("chat %s is already in use by another session (pid %d); "+
-					"pass --fork to continue in a copy, or --force to share it anyway (the sessions would overwrite each other)", chatID, holder)
-			}
-			forkID, err := forkBusyChat(layout, acc, chatID, pid, holder)
-			if err != nil {
-				return err
-			}
-			ui.Err.Info("Chat %s is open in another session (pid %d); continuing in a copy: %s", chatID, holder, forkID)
-			freebuffArgs = replaceContinueID(freebuffArgs, forkID)
-			chatID = forkID
-		}
+	// Atomically check the chat holder and record this run's claim, so two
+	// processes cannot both pass the holder check before either stores its
+	// chat id. The lock is released before exec.
+	chatID, freebuffArgs, err := chatGuard(mgr, store, acc, freebuffArgs, busy, pid, cwd, layout)
+	if err != nil {
+		return err
 	}
 
-	if err := store.Start(acc.Key, pid, cwd, runs.ArgsHash(freebuffArgs), chatID); err != nil {
-		return fmt.Errorf("recording run: %w", err)
-	}
 	defer store.Stop(pid)
 
 	// Resolve binary
@@ -351,20 +334,6 @@ func guardInterval() time.Duration {
 		}
 	}
 	return 2 * time.Second
-}
-
-// chatHolder returns the pid of another live session holding chatID, or 0.
-func chatHolder(store *runs.Store, chatID string, pid int) (int, error) {
-	live, err := store.List()
-	if err != nil {
-		return 0, fmt.Errorf("checking running sessions: %w", err)
-	}
-	for _, r := range live {
-		if r.ChatID == chatID && r.PID != pid {
-			return r.PID, nil
-		}
-	}
-	return 0, nil
 }
 
 // forkBusyChat copies a busy chat into a new one for this session.

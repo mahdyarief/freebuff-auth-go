@@ -45,3 +45,26 @@ func TestMonitorSelection(t *testing.T) {
 		t.Error("control character in table")
 	}
 }
+
+func TestMonitorWorkerFlags(t *testing.T) {
+	base := []string{"--cwd", ".", "--terminal", "term_a"}
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"--reserve"}, true}, {[]string{"--reserve", "--watch", "5"}, false},
+		{[]string{"--verify", "ctx_a", "--recover"}, true}, {[]string{"--recover"}, false},
+		{[]string{"--reserve", "--verify", "ctx_a"}, false},
+		{[]string{"--verify", "ctx_a", "--terminal", "term_b"}, false},
+	} {
+		o, err := parseMonitorCommandOptions(append(base, tc.args...))
+		if (err == nil) != tc.valid || tc.valid && (!o.json || !o.check) {
+			t.Error(tc, err)
+		}
+	}
+	m := map[string]any{"terminal": "term_a", "status": "busy", "cwd": "private", "dispatch_details": []string{"x"}}
+	compactMonitor(m)
+	if len(m) != 2 || m["status"] != "busy" {
+		t.Error(m)
+	}
+}

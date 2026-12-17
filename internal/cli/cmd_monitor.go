@@ -16,16 +16,18 @@ import (
 	"github.com/mahdyarief/freebuff-auth-go/internal/ui"
 )
 
-const monitorCommandUsage = "usage: freebuff-auth monitor [--cwd DIR] [--terminal NAME]... [--check] [--watch SECONDS] [--table]"
+const monitorCommandUsage = "usage: freebuff-auth monitor [--cwd DIR] [--terminal NAME]... [--check] [--reserve | --verify ID [--recover]] [--compact] [--watch SECONDS] [--table]"
 
 type monitorCommandOptions struct {
-	cwd       string
-	terminals []string
-	adapter   string
-	check     bool
-	watch     int
-	table     bool
-	json      bool
+	reserve, recoverInput, compact bool
+	verify                         string
+	cwd                            string
+	terminals                      []string
+	adapter                        string
+	check                          bool
+	watch                          int
+	table                          bool
+	json                           bool
 }
 
 func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
@@ -33,6 +35,20 @@ func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--reserve":
+			opts.reserve = true
+		case arg == "--compact":
+			opts.compact = true
+			opts.json = true
+		case arg == "--recover":
+			opts.recoverInput = true
+		case arg == "--verify" || strings.HasPrefix(arg, "--verify="):
+			v, next, ok := flagValue(args, i, "--verify")
+			if !ok || !strings.HasPrefix(v, "ctx_") || opts.verify != "" {
+				return opts, fmt.Errorf(monitorCommandUsage)
+			}
+			opts.verify = v
+			i = next
 		case arg == "--json":
 			opts.json = true
 		case arg == "--table":
@@ -73,6 +89,13 @@ func parseMonitorCommandOptions(args []string) (monitorCommandOptions, error) {
 		}
 	}
 
+	if opts.recoverInput && opts.verify == "" || opts.reserve && opts.verify != "" || opts.verify != "" && len(opts.terminals) != 1 {
+		return opts, fmt.Errorf(monitorCommandUsage)
+	}
+	if opts.reserve || opts.verify != "" {
+		opts.check = true
+		opts.json = true
+	}
 	if opts.check {
 		if opts.cwd == "" || len(opts.terminals) == 0 {
 			return opts, fmt.Errorf(monitorCommandUsage + ": --check requires --cwd and --terminal")
@@ -150,11 +173,16 @@ func (a *App) cmdMonitor() error {
 		defer stop()
 	}
 	for ctx.Err() == nil {
-		snap, code, err := monitorSnapshot(opts.cwd, opts.terminals, opts.adapter)
+		snap, code, err := observeMonitor(opts)
 		if err != nil {
 			// Keep errors machine-readable and avoid exposing local registry paths.
 			if opts.json {
 				report := map[string]any{"status": "unknown", "reason": "inventory_unavailable", "adapter": opts.adapter, "results": []any{}}
+				if opts.recoverInput {
+					report["reason"] = "recovery_unverified_do_not_repeat"
+				} else if opts.reserve {
+					report["reason"] = "reservation_unverified"
+				}
 				if MonitorAlias(os.Args[0]) {
 					err = json.NewEncoder(os.Stdout).Encode(report)
 				} else {

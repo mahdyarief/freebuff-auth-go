@@ -388,7 +388,7 @@ command accepts `-h`/`--help`, for example `freebuff-auth run --help`.
 | Command | What it does |
 |---|---|
 | `current`, `status`, `paths <query>` | The active account; all accounts plus sessions; where files live |
-| `monitor [--cwd DIR] [--terminal NAME]... [--check] [--watch SECONDS] [--table]` | [Read-only session and terminal monitoring](docs/monitor.md); `--check` exits 1 when not ready (requires `--cwd` and `--terminal`); `--watch` refreshes every N seconds (N >= 5) |
+| `monitor [--cwd DIR] [--terminal NAME]... [--check] [--compact] [--reserve \| --verify ID [--recover]] [--watch SECONDS] [--table]` | [Session monitoring, reservation and recovery](docs/monitor.md); `--check` exits 1 when not ready (requires `--cwd` and `--terminal`); `--watch` refreshes every N seconds (N >= 5) |
 | `doctor [--no-network] [--fix]` | Check everything: Freebuff, the OS credential store (save, read, delete), every account's login and token (online: that the server accepts it), shared logins, interrupted relogins and leftover folders. `--fix` removes empty folders left by failed logins and settles interrupted relogins; folders that hold a login or chats are only reported |
 | `backup list`, `backup restore FILE` | Registry backups (one is taken before every change) |
 | `clean` | Prune old backups, keeping the newest five of each kind |

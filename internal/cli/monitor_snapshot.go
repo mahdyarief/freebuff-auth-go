@@ -3,6 +3,7 @@ package cli
 import (
 	"time"
 
+	"github.com/mahdyarief/freebuff-auth-go/internal/credits"
 	"github.com/mahdyarief/freebuff-auth-go/internal/monitor"
 	"github.com/mahdyarief/freebuff-auth-go/internal/monitor/orca"
 	"github.com/mahdyarief/freebuff-auth-go/internal/registry"
@@ -29,10 +30,16 @@ func monitorSessions() ([]monitor.Session, error) {
 			local = append(local, r)
 		}
 	}
+	balances := credits.NewCache(mgr.Root).Load()
 	acts := sessionActivity(&state, local)
 	out := make([]monitor.Session, 0, len(records))
 	for _, r := range records {
 		s := monitor.Session{PID: r.PID, CWD: r.CWD, Started: r.StartedAt, Model: r.Model, Expires: r.ExpiresAt}
+		if e := balances[r.AccountKey]; e.Status == credits.StatusOK && e.Snapshot != nil && !e.Snapshot.QuotaExempt {
+			if age := time.Since(e.Snapshot.FetchedAt); age >= 0 && age <= credits.DefaultTTL {
+				s.Credits, s.CreditKnown = e.Snapshot.Total()
+			}
+		}
 		if r.Owner == runs.OwnerGateway {
 			s.Gateway = true
 			s.State = r.State

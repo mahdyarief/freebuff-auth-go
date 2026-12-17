@@ -18,7 +18,7 @@ const idleView = `34m left · 42% ✕ End session
 
 func TestScreen(t *testing.T) {
 	for _, c := range []struct{ old, replace, want string }{
-		{"34m", "34m", "idle"}, {"to\n change", "to change", "idle"}, {"34m", "0m", "expired"},
+		{"34m", "34m", "idle"}, {"34m", "4:29", "idle"}, {"34m", "0:00", "expired"}, {"34m", "4:60", "time_unknown"}, {"to\n change", "to change", "idle"}, {"34m", "0m", "expired"},
 		{"Glyph Cluster", "DeepSeek V4", "other_model"}, {"End session", "", "time_unknown"},
 		{"▍", "queued ", "queue_signal"}, {"▍", "Account warning", "warning_or_dialog"},
 		{"▍", "Driven by another agent", "warning_or_dialog"}, {"▍", "working...", "busy"},
@@ -73,7 +73,7 @@ func TestDispatchPages(t *testing.T) {
 
 func TestOrcaSnapshot(t *testing.T) {
 	dir := monitor.Canonical(t.TempDir())
-	rows := []monitor.Session{{CWD: dir, PID: 123, State: "idle", Reason: "turn-finished"}}
+	rows := []monitor.Session{{CWD: dir, PID: 123, State: "idle", CreditKnown: true, Credits: 0, Reason: "turn-finished"}}
 	read := func() ([]monitor.Session, error) { return rows, nil }
 	handle := func(int) string { return "term_a" }
 	identify := func(monitor.Session) string { return "start/child" }

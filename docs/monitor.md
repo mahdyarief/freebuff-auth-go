@@ -3,7 +3,7 @@
 Run `freebuff-auth monitor` for a table or append `--json` for a single
 `{"ok":true,"data":{...}}` response. Use `--watch 10` for a foreground
 refresh every ten seconds (minimum five seconds, one JSON object per cycle).
-There is no background service, model request, terminal input or session cleanup.
+Default observation is read-only. Only explicit recovery can send a key.
 
 ```sh
 freebuff-auth monitor --json
@@ -41,7 +41,7 @@ No raw screen text, draft contents, mail bodies or account keys are emitted.
 The Orca adapter uses local /proc and the read-only terminal list/read and
 orchestration worker-list/inbox commands. It rechecks process identity,
 terminal incarnation, screen and dispatches. A candidate requires an idle
-Glyph Cluster session with time remaining, an empty composer, no visible
+Glyph Cluster session with a valid timer when displayed, an empty composer, no visible
 queue or warning, no pending mail and no blocking dispatch. Only the read-only
 `worker-list` subprocess omits `ORCA_AGENT_SESSION_ID` to request dispatches
 across runs. The caller, terminal reads and inbox keep their original context.
@@ -54,6 +54,37 @@ Require `reuse_eligible: true` for a specific handle and project. This is a
 point-in-time observation, not a reservation. Recheck ownership, permission,
 credits and current task before dispatch. Never launch a replacement or
 resend input solely because a check fails.
+
+## Coordinating multiple workers
+
+Use the exact project directory. Pass only terminals approved for this task.
+Append `--compact` for reduced JSON. Observation recommends a ready terminal
+by remaining time and free context for Glyph Cluster. A zero Bucks balance
+or a zero daily allowance does not disqualify this unmetered model. Credit
+comes from the fresh local cache and may be absent. No balance request is made.
+
+```sh
+freebuff-auth monitor --cwd "$PWD" --terminal "$A" --terminal "$B" --reserve --compact
+# Dispatch once through Orca using only the returned selected handle.
+freebuff-auth monitor --cwd "$PWD" --terminal "$SELECTED" --verify "$DISPATCH" --compact
+```
+
+Reservation returns exit 0 when one handle is selected. A five-minute local
+lease coordinates callers sharing the same registry. It cannot exclude manual
+input or other tools. Recheck before dispatch. Verification exits 0 for
+working or a successful dispatch, 1 for unconfirmed progress
+and 2 for unknown evidence. A finished turn alone can also reflect a failed
+request or session expiry. Check the outcome separately. Two and five minutes
+of inactivity prompt inspection. An active child process warrants waiting.
+
+Only if needed, append `--recover` to the verification command. The original
+coordinator must hold the lease and own the accepted dispatch. A verified
+visible draft matching the brief or a transient retry control can receive one
+Enter. Collapsed pastes, unclear identity, warnings, busy sessions, queues,
+expired timers and explicit service refusals block recovery. The attempt is recorded
+before sending, even if delivery fails. A new observation follows delivery.
+If progress remains uncertain, inspect the session without resending.
+An expired session needs a checkpoint and a new authorized session.
 
 ## Extension boundary
 
