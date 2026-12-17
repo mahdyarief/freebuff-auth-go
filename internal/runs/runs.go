@@ -270,7 +270,12 @@ func (s *Store) HasUncertainClaims() bool {
 	if err != nil {
 		// Fail closed: a missing run dir has no claims, but any other read
 		// failure (e.g. root is a file) may hide one.
-		return !os.IsNotExist(err)
+		if !os.IsNotExist(err) {
+			return true
+		}
+		// Windows can report "not found" when enumerating a regular file.
+		_, statErr := os.Lstat(s.root)
+		return !os.IsNotExist(statErr)
 	}
 	for _, e := range entries {
 		name := e.Name()

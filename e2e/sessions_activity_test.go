@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -61,7 +62,15 @@ func statusSessions(t *testing.T, e *env) []sessJSON {
 // `status --json` report the right activity state.
 func killRun(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
-	if cmd.Process == nil {
+	if cmd.Process == nil || cmd.ProcessState != nil {
+		return
+	}
+	// Windows cannot forward SIGTERM. Let the bounded fake child exit
+	// before removing the temporary working directory.
+	if runtime.GOOS == "windows" {
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("wait for fake session: %v", err)
+		}
 		return
 	}
 	done := make(chan struct{})

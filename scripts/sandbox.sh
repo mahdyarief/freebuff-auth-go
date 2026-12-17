@@ -13,7 +13,12 @@ if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
 	exit 0
 fi
 
-SANDBOX="$(mktemp -d -t freebuff-auth-sandbox.XXXXXX)"
+# Darwin's default temporary path can exceed the Unix socket length limit.
+if [ "$(uname -s)" = Darwin ]; then
+    SANDBOX="$(mktemp -d /tmp/freebuff-auth-sandbox.XXXXXX)"
+else
+    SANDBOX="$(mktemp -d -t freebuff-auth-sandbox.XXXXXX)"
+fi
 case "$SANDBOX" in
 	*freebuff-auth-sandbox.*) ;;
 	*) echo "sandbox: unexpected temp dir '$SANDBOX'" >&2; exit 70 ;;

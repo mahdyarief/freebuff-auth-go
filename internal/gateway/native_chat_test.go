@@ -102,6 +102,10 @@ func (rt *nativeChatTestRT) reqs() []nativeChatTestReq {
 }
 
 func nativeChatTestUseClient(t *testing.T, rt http.RoundTripper) {
+	// Pair the fake upstream with an isolated process table on every OS.
+	originalScan := directProcScanner
+	directProcScanner = func() (directSnapshot, error) { return directSnapshot{}, nil }
+	t.Cleanup(func() { directProcScanner = originalScan })
 	t.Helper()
 	prev := nativeHTTPClientFactory
 	nativeHTTPClientFactory = func() (*http.Client, error) {

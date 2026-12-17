@@ -41,7 +41,12 @@ func TestResolvedProjectsDir(t *testing.T) {
 	if err := os.Symlink(shared, filepath.Join(prof, "projects")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if got := resolvedProjectsDir(prof); got != shared {
+	// macOS resolves /var to /private/var and Windows expands short names.
+	canonical, err := filepath.EvalSymlinks(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolvedProjectsDir(prof); got != canonical {
 		t.Fatalf("resolved = %q, want shared %q", got, shared)
 	}
 }
