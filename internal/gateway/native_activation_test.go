@@ -26,7 +26,7 @@ func TestOwnerActivation(t *testing.T) {
 						t.Error("incorrect catalog protocol or auto model")
 					}
 					f.session.Store("model-a")
-					return nativeChatTestSessionResponse("sess-1", "model-a", time.Now().Add(time.Hour))
+					return nativeChatTestSessionResponse(r, "sess-1", "model-a", time.Now().Add(time.Hour))
 				}
 				return base(r, b)
 			}

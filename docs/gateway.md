@@ -96,6 +96,10 @@ Preconditions:
   local interactive operator confirms the Freebucks spend on the serve
   terminal. There is no manual `run auto` step and no silent spend: a headless
   or non-interactive serve never approves, and the provider can still refuse.
+  The one exception is `freebuff-auth ask`, which supplies its own consent: a
+  prompt typed on the command line is the spend approval, so `ask` admits one
+  session on the chosen account without a separate prompt. `serve --native`
+  never installs that consent.
 - The gateway never saves the prompt, never activates a session from
   `/health` or `/v1/models`, and never spends on listing.
 - Whether the server supports third-party clients is unknown. Verification is

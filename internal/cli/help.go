@@ -92,6 +92,23 @@ func Commands() []CommandHelp {
 			},
 			Notes:    []string{"While Freebuff runs, freebuff-auth watches its chats: if another session overwrites one, the overwritten version is saved as a new chat (see history conflicts)."},
 			Examples: []string{"freebuff-auth run", "freebuff-auth run -a work", "freebuff-auth run auto", "freebuff-auth run auto 5", "freebuff-auth run auto --continue <chat-id>", "freebuff-auth run -a personal -- --continue", "freebuff-auth run -a work --fork -- --continue <chat-id>"}},
+		{Name: "ask", Group: groupRun, Args: "[auto [<threshold>] | -a <query>] [--model <model>] <prompt>",
+			Summary: "Send one prompt in one shot and print the reply (streams to the terminal)",
+			Options: [][2]string{
+				{"auto [<threshold>]", "Pick the idle account whose daily pool resets soonest (same rule as run auto; default threshold 20)"},
+				{"-a, --account <query>", "Use this account without touching global state"},
+				{"--model <model>", "Model to ask; default the account's active model. An explicit model may start one session (see below)"},
+			},
+			Notes:    []string{"Because the prompt is given on the command line, ask admits one billable session when the account has none, without a separate confirmation. serve --native keeps its 409 session_start_required.", "Human output streams deltas as they arrive; --json buffers the reply into one object."},
+			Examples: []string{"freebuff-auth ask --model deepseek-v4.1-flash-high 'say hai'", "freebuff-auth ask auto 0 --model deepseek-v4.1-flash-high 'say hai'", "freebuff-auth ask -a work 'summarize this'"}},
+		{Name: "models", Group: groupRun, Args: "[-a <query>] [--all]",
+			Summary: "List an account's model IDs with names and open/locked state",
+			Options: [][2]string{
+				{"-a, --account <query>", "Read this account's catalog (default the active one)"},
+				{"--all", "Also show locked models"},
+			},
+			Notes:    []string{"IDs come from the account's live Freebuff catalog and can change when the server refreshes it; pass one to ask --model or serve."},
+			Examples: []string{"freebuff-auth models", "freebuff-auth models -a work --all", "freebuff-auth --json models -a 2"}},
 		{Name: "sessions", Group: groupRun, Args: "[--idle|--working]", Summary: "Freebuff processes started by freebuff-auth, working or idle",
 			Options: [][2]string{
 				{"--idle", "Show only idle sessions"},

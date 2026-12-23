@@ -114,7 +114,7 @@ func (a *App) cmdRunWithAccount(mgr *registry.Manager) error {
 		return fmt.Errorf("usage: run auto picks the account itself; drop -a")
 	}
 	if auto {
-		acc, err := a.pickAutoAccount(mgr, &state, minBucks, explicitMin)
+		acc, err := a.pickAutoAccount(mgr, &state, minBucks, explicitMin, true)
 		if err != nil {
 			return err
 		}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,14 +54,19 @@ func TestNativeChatBuildPayloadOmitsNullOptionsAndKeepsEmptyTools(t *testing.T) 
 		t.Errorf("model not locked: %s", got["model"])
 	}
 	var messages []map[string]any
-	if err := json.Unmarshal(got["messages"], &messages); err != nil || len(messages) != 1 || messages[0]["content"] != "hello" {
-		t.Errorf("messages not preserved: %s", got["messages"])
+	if err := json.Unmarshal(got["messages"], &messages); err != nil || len(messages) != 2 ||
+		messages[0]["role"] != "system" || messages[1]["content"] != "hello" {
+		t.Errorf("messages not preserved after Buffy preamble: %s", got["messages"])
+	}
+	if first, _ := messages[0]["content"].(string); !strings.HasPrefix(first, nativeChatBuffyPrefix) {
+		t.Errorf("first message = %q, want Buffy preamble", first)
 	}
 	var meta map[string]string
 	if err := json.Unmarshal(got["codebuff_metadata"], &meta); err != nil {
 		t.Fatalf("metadata invalid: %s", got["codebuff_metadata"])
 	}
-	if meta["freebuff_instance_id"] != "sess-1" || meta["run_id"] != "run-1" || meta["cost_mode"] != "free" || meta["client_id"] == "spoofed" {
+	if meta["freebuff_instance_id"] != "sess-1" || meta["run_id"] != "run-1" || meta["cost_mode"] != "free" ||
+		meta["client_id"] == "spoofed" || meta["freebuff_multi_session"] != "1" || meta["surface"] != "cli" {
 		t.Errorf("metadata not rebuilt from trusted facts: %#v", meta)
 	}
 }

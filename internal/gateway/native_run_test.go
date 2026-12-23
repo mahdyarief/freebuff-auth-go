@@ -125,7 +125,7 @@ func TestNativeRunStartSendsFixedRequest(t *testing.T) {
 	if err := json.Unmarshal(r.body, &got); err != nil {
 		t.Fatalf("body JSON: %v", err)
 	}
-	if got["action"] != "START" || got["agentId"] != "freebuff-auth-go" {
+	if got["action"] != "START" || got["agentId"] != "base3-free-catalog" {
 		t.Fatalf("body = %s", r.body)
 	}
 	anc, ok := got["ancestorRunIds"].([]any)

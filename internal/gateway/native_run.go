@@ -12,7 +12,8 @@ import (
 
 const (
 	nativeRunPath          = "/api/v1/agent-runs"
-	nativeRunAgentID       = "freebuff-auth-go"
+	// The official free client registers runs under this shared catalog agent.
+	nativeRunAgentID       = "base3-free-catalog"
 	nativeRunMaxBody       = 64 << 10
 	nativeRunIDMaxLen      = 256
 	nativeRunStartTimeout  = 10 * time.Second

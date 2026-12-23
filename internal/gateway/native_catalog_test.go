@@ -51,6 +51,31 @@ func TestParseCatalog_OpenReleasedOnlyAndKeyNotHandle(t *testing.T) {
 	}
 }
 
+func TestParseCatalogEntries_ListsAllWithNamesAndState(t *testing.T) {
+	body := []byte(catalogJSON(1, `,"rows":[`+
+		`{"key":"m-b","displayName":"Bravo","access":"open"},`+
+		`{"key":"m-a","access":"locked"},`+
+		`{"key":"fbm1.leaked","displayName":"x","access":"open"},`+
+		`{"key":"m-c","displayName":" Charlie ","access":"open","opensAt":`+strconv.FormatInt(catalogFixtureNow+1, 10)+`}`+
+		`]`))
+	got := parseCatalogEntries(body, catalogFixtureNow)
+	if len(got) != 2 {
+		t.Fatalf("entries = %#v, want 2", got)
+	}
+	if got[0].Key != "m-a" || got[1].Key != "m-b" {
+		t.Fatalf("not sorted by key: %#v", got)
+	}
+	if got[0].Open || got[0].Name != "m-a" || got[0].Access != "locked" {
+		t.Fatalf("locked row wrong: %#v", got[0])
+	}
+	if !got[1].Open || got[1].Name != "Bravo" || got[1].Access != "open" {
+		t.Fatalf("open row wrong: %#v", got[1])
+	}
+	if parseCatalogEntries(body, catalogFixtureNow+3_600_001) != nil {
+		t.Fatal("stale catalog must return nil")
+	}
+}
+
 func TestParseCatalog_RejectsProtocolMismatchAndMissingTimes(t *testing.T) {
 	cases := map[string]string{
 		"protocol-2":   `{"protocol":2,"version":"v","issuedAt":1,"refreshAt":2,"rows":[]}`,

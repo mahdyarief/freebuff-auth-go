@@ -241,7 +241,7 @@ func (s *Scheduler) checkNativeState(state registry.State) *APIError {
 	if s.nativeKey == "" {
 		return &APIError{Status: 503, Code: "no_active_account"}
 	}
-	if state.Active != "" && state.Active != s.nativeKey {
+	if !s.nativePinned && state.Active != "" && state.Active != s.nativeKey {
 		return &APIError{Status: 503, Code: "native_account_changed"}
 	}
 	for _, acc := range state.Accounts {
@@ -267,7 +267,8 @@ func claimConflict(sess *gatewaySession, claims []runs.RunRecord) bool {
 		if c.AccountKey != sess.accountKey {
 			continue
 		}
-		if c.Owner == runs.OwnerGateway && c.PID == os.Getpid() && c.SessionID == sess.id {
+		if c.PID == os.Getpid() && c.SessionID == sess.id &&
+			(c.Owner == runs.OwnerGateway || c.Owner == runs.OwnerCLI) {
 			continue
 		}
 		return true

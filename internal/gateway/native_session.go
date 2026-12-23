@@ -47,6 +47,27 @@ type nativeSessionWire struct {
 	RequestedModel string `json:"requestedModel"`
 }
 
+// nativeInstanceKey binds one turn to a client instance so the session calls
+// address that instance's own row instead of the account's legacy row.
+type nativeInstanceKey struct{}
+
+// WithNativeInstance returns ctx bound to inst. An empty inst leaves ctx as is.
+func WithNativeInstance(ctx context.Context, inst string) context.Context {
+	inst = strings.TrimSpace(inst)
+	if ctx == nil || inst == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, nativeInstanceKey{}, inst)
+}
+
+func nativeInstance(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	inst, _ := ctx.Value(nativeInstanceKey{}).(string)
+	return inst
+}
+
 // nativeSession probes the current Freebuff session with a read-only GET and
 // accepts only an existing, authorized, active, unexpired session whose actual
 // model is compatible with requested. It never creates, buys, takes over or
@@ -120,13 +141,18 @@ func nativeSessionRequest(ctx context.Context, client *http.Client, token, reque
 	if err != nil {
 		return nativeSessionInfo{}, &APIError{Status: 503, Code: "native_unavailable"}
 	}
-	// Only the caller's Freebuff authorization is sent. No client/device,
-	// multi-session, takeover or model headers are invented.
+	// Only the caller's Freebuff authorization, plus the instance this turn
+	// bound in ctx, is sent. No device credentials or takeover headers.
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("x-freebuff-catalog-protocol", "1")
 	if fetchID != "" {
 		req.Header.Set("x-freebuff-catalog-fetch", fetchID)
+	}
+	if inst := nativeInstance(ctx); inst != "" {
+		// An instance-bound call is treated as one official freebuff client.
+		req.Header.Set("x-freebuff-instance-id", inst)
+		req.Header.Set("x-freebuff-multi-session", "1")
 	}
 	if admit {
 		// Consent was granted above; the wallet spend limit is scoped to this
@@ -134,6 +160,10 @@ func nativeSessionRequest(ctx context.Context, client *http.Client, token, reque
 		req.Header.Set("x-freebuff-wallet-spend-limit", "session")
 		if explicit {
 			req.Header.Set("x-freebuff-model", handle)
+		}
+		if nativeInstance(ctx) != "" {
+			// Keeps an instance bound to its own session row on re-admission.
+			req.Header.Set("x-freebuff-purchase-continuity", "1")
 		}
 	}
 
@@ -173,6 +203,10 @@ func nativeSessionRequest(ctx context.Context, client *http.Client, token, reque
 
 	switch wire.Status {
 	case "active":
+		// A legacy row cannot serve an instance-bound turn.
+		if nativeInstance(ctx) != "" && !strings.HasPrefix(wire.InstanceID, "cli:") {
+			return nativeSessionInfo{}, &APIError{Status: 503, Code: "no_active_session"}
+		}
 		// An admitted session must report the requested model when one was
 		// pinned; validateNativeActive enforces that exact match.
 		return validateNativeActive(wire, requested)

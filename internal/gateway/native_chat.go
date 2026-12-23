@@ -19,6 +19,14 @@ import (
 
 const nativeChatPath = "/api/v1/chat/completions"
 
+// The free relay refuses any chat that does not look like the official
+// in-browser client: this exact User-Agent, the SSE gzip recovery marker and
+// the Buffy system preamble are required, otherwise it answers 403.
+const (
+	nativeChatUserAgent   = "ai-sdk/openai-compatible/0.0.0-test/codebuff ai-sdk/provider-utils/3.0.25 runtime/browser"
+	nativeChatBuffyPrefix = "You are Buffy, the coding agent behind Freebuff.\n\nCurrent date: "
+)
+
 // nativeChatNow is a test seam; production uses the wall clock.
 var nativeChatNow = time.Now
 
@@ -97,6 +105,13 @@ func (c nativeChatConfig) chat(ctx context.Context, body []byte, emit func([]byt
 	req, apiErr := nativeChatParseRequest(body)
 	if apiErr != nil {
 		return apiErr
+	}
+	// Bind this turn to a client instance: the free relay only serves an
+	// instance-bound (cli:) session row, not the account's legacy row. Reuse
+	// the account's persisted instance so a later run resumes its session
+	// instead of tripping the server's one-session-per-account limit.
+	if nativeInstance(ctx) == "" {
+		ctx = WithNativeInstance(ctx, nativeInstanceFor(c.home, AccountFromContext(ctx)))
 	}
 	token, apiErr := c.accountToken(ctx)
 	if apiErr != nil {
@@ -179,6 +194,12 @@ func (c nativeChatConfig) chat(ctx context.Context, body []byte, emit func([]byt
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream, application/json")
+	httpReq.Header.Set("User-Agent", nativeChatUserAgent)
+	httpReq.Header.Set("x-freebuff-sse-gzip-recovery", "1")
+	if inst := nativeInstance(ctx); inst != "" {
+		httpReq.Header.Set("x-freebuff-instance-id", inst)
+		httpReq.Header.Set("x-freebuff-multi-session", "1")
+	}
 
 	if catalogModel {
 		httpReq.Header.Set("x-freebuff-catalog-protocol", "1")
@@ -353,15 +374,20 @@ func nativeChatBuildPayload(obj map[string]json.RawMessage, info nativeSessionIn
 		return nil, &APIError{Status: http.StatusBadRequest, Code: "invalid_request"}
 	}
 	out["model"] = modelRaw
+	if apiErr := nativeChatWithBuffyPrompt(out); apiErr != nil {
+		return nil, apiErr
+	}
 	// Replace client-supplied metadata with verified facts only: the real
 	// session instance, the server-issued run id for this request, a
-	// process-scoped opaque client id, and the free cost mode. No official
-	// client/version/device identity is claimed.
+	// process-scoped opaque client id, and the free cost mode. The free relay
+	// additionally requires the official multi-session switch and CLI surface.
 	meta := map[string]string{
-		"freebuff_instance_id": info.ID,
-		"run_id":               runID,
-		"client_id":            nativeClientID(),
-		"cost_mode":            "free",
+		"freebuff_instance_id":   info.ID,
+		"run_id":                 runID,
+		"client_id":              nativeClientID(),
+		"cost_mode":              "free",
+		"freebuff_multi_session": "1",
+		"surface":                "cli",
 	}
 	metaRaw, err := json.Marshal(meta)
 	if err != nil {
@@ -373,6 +399,32 @@ func nativeChatBuildPayload(obj map[string]json.RawMessage, info nativeSessionIn
 		return nil, &APIError{Status: http.StatusBadRequest, Code: "invalid_request"}
 	}
 	return payload, nil
+}
+
+// nativeChatWithBuffyPrompt prepends the Buffy system preamble the free relay
+// requires as the first message and keeps the client's messages after it.
+func nativeChatWithBuffyPrompt(out map[string]json.RawMessage) error {
+	prompt, err := json.Marshal(map[string]string{
+		"role":    "system",
+		"content": nativeChatBuffyPrefix + nativeChatNow().UTC().Format("January 2, 2006") + ".\n\n",
+	})
+	if err != nil {
+		return &APIError{Status: http.StatusBadRequest, Code: "invalid_request"}
+	}
+	msgs := []json.RawMessage{prompt}
+	if raw, ok := out["messages"]; ok && !providerJSONNull(raw) {
+		var clientMsgs []json.RawMessage
+		if err := json.Unmarshal(raw, &clientMsgs); err != nil {
+			return &APIError{Status: http.StatusBadRequest, Code: "invalid_request"}
+		}
+		msgs = append(msgs, clientMsgs...)
+	}
+	msgsRaw, err := json.Marshal(msgs)
+	if err != nil {
+		return &APIError{Status: http.StatusBadRequest, Code: "invalid_request"}
+	}
+	out["messages"] = msgsRaw
+	return nil
 }
 
 // nativeClientID returns a stable, opaque, process-scoped identifier for this

@@ -381,3 +381,56 @@ func TestNativeScheduler_PinsActiveAccountRejectsOtherModelsAndExternalEnv(t *te
 		t.Fatalf("native scheduler switched accounts: %v", used)
 	}
 }
+
+// PinNativeAccount lets a one-shot CLI scheduler use a non-active account
+// (ask -a / ask auto), while a vanished account still fails closed.
+func TestNativeScheduler_PinnedNonActiveAccount(t *testing.T) {
+	home := schedSetupHome(t,
+		schedTestAccount{key: "k1", name: "alpha", tok: "tok1"},
+		schedTestAccount{key: "k2", name: "beta", tok: "tok2"},
+	)
+	var used []string
+	s := NewNativeScheduler(home, func(ctx context.Context, body []byte, emit func([]byte) error) error {
+		used = append(used, AccountFromContext(ctx))
+		return emit([]byte(`{"id":"r1"}`))
+	})
+	s.PinNativeAccount("k2")
+	s.fetchHook = func(ctx context.Context, acc registry.Account, force bool) (credits.Entry, error) {
+		return schedSnap(100, schedFutureReset(), time.Now().UTC()), nil
+	}
+	nowMS := time.Now().UnixMilli()
+	catalog := fmt.Sprintf(`{"protocol":1,"issuedAt":%d,"refreshAt":%d,"rows":[{"key":"model-a","access":"open"}]}`, nowMS, nowMS+3600000)
+	rt := &nativeChatTestRT{handler: func(req *http.Request, body []byte) *http.Response {
+		switch req.URL.Path {
+		case "/api/v1/freebuff/models":
+			return nativeChatTestJSONResponse(http.StatusOK, catalog)
+		case "/api/v1/freebuff/session":
+			return nativeChatTestJSONResponse(http.StatusNotFound, `{"error":"none"}`)
+		}
+		return nativeChatTestJSONResponse(http.StatusInternalServerError, `{}`)
+	}}
+	nativeChatTestUseClient(t, rt)
+
+	if err := s.Chat(context.Background(), schedBody(gatewayAutoModel), func([]byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(used) != 1 || used[0] != "k2" {
+		t.Fatalf("pinned scheduler used %v, want k2", used)
+	}
+
+	// A pinned account that disappears must not silently fall back to k1.
+	mgr := &registry.Manager{Root: home, OriginalDir: home}
+	st, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Accounts = st.Accounts[:1]
+	if err := registry.WriteState(home+"/accounts.json", &st); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Chat(context.Background(), schedBody(gatewayAutoModel), func([]byte) error { return nil })
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 503 || ae.Code != "no_active_account" {
+		t.Fatalf("expected no_active_account for vanished pin, got %v", err)
+	}
+}

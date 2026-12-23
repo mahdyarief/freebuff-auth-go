@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,8 +48,18 @@ type nativeCatRow struct {
 	LegacyDigests []string `json:"legacyDigests"`
 	Handle        string   `json:"handle"`
 	Key           string   `json:"key"`
+	DisplayName   string   `json:"displayName"`
 	Access        string   `json:"access"`
 	OpensAt       *int64   `json:"opensAt"`
+}
+
+// NativeModelEntry is one display row of an account's catalog: the public key,
+// its human name and open/locked state. It never carries a private handle.
+type NativeModelEntry struct {
+	Key    string `json:"id"`
+	Name   string `json:"name"`
+	Open   bool   `json:"open"`
+	Access string `json:"access"`
 }
 
 // fetchCatalog reads the pinned account's model catalog with one read-only GET
@@ -156,13 +167,27 @@ func (s *Scheduler) NativeModels(ctx context.Context) (map[string]float64, strin
 	return models, active
 }
 
-// nativeModels pins the catalog and session probe to the operator's active
-// account. It performs bounded read-only GETs only: no session creation, no
-// spend, no redirects, no account switching.
-func (s *Scheduler) nativeModels(ctx context.Context) (map[string]float64, string, error) {
+// NativeCatalog returns the pinned account's full model catalog (open and
+// locked) with display names, sorted by key. It is read-only and never exposes
+// a private handle.
+func (s *Scheduler) NativeCatalog(ctx context.Context) ([]NativeModelEntry, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	c, token, err := s.nativeCatalogToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := fetchCatalogBody(ctx, c, token)
+	if body == nil {
+		return nil, &APIError{Status: http.StatusServiceUnavailable, Code: "catalog_unavailable"}
+	}
+	return parseCatalogEntries(body, nativeCatalogNow().UnixMilli()), nil
+}
+
+// nativeCatalogToken validates the native scheduler and returns a redirect-
+// refusing client plus the pinned account's bearer token.
+func (s *Scheduler) nativeCatalogToken(ctx context.Context) (*http.Client, string, error) {
 	if s == nil || !s.nativeOnly {
 		return nil, "", &APIError{Status: http.StatusNotFound, Code: "not_found"}
 	}
@@ -181,15 +206,62 @@ func (s *Scheduler) nativeModels(ctx context.Context) (map[string]float64, strin
 	c.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	cfg := nativeChatConfig{home: s.home}
 	acctCtx := context.WithValue(ctx, accountContextKey{}, s.nativeKey)
-	token, err := cfg.accountToken(acctCtx)
+	token, err := (nativeChatConfig{home: s.home}).accountToken(acctCtx)
 	if err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) {
 			return nil, "", apiErr
 		}
 		return nil, "", &APIError{Status: http.StatusUnauthorized, Code: "unauthorized"}
+	}
+	return &c, token, nil
+}
+
+// parseCatalogEntries lists every displayable row (open or locked) by key,
+// applying the same key and release filters as parseCatalog.
+func parseCatalogEntries(body []byte, nowMS int64) []NativeModelEntry {
+	var wire nativeCatalogWire
+	if json.Unmarshal(body, &wire) != nil {
+		return nil
+	}
+	if wire.Protocol != nativeCatalogProtocol || wire.IssuedAt <= 0 || wire.RefreshAt <= 0 || wire.RefreshAt < nowMS {
+		return nil
+	}
+	out := make([]NativeModelEntry, 0, len(wire.Rows))
+	for _, row := range wire.Rows {
+		key := row.Key
+		if key != strings.TrimSpace(key) || !httpValidModelName(key) || strings.HasPrefix(key, "fbm1.") {
+			continue
+		}
+		if row.OpensAt != nil && *row.OpensAt > wire.IssuedAt {
+			continue
+		}
+		name := strings.TrimSpace(row.DisplayName)
+		if name == "" {
+			name = key
+		}
+		open := row.Access == nativeCatalogOpenAccess
+		access := row.Access
+		if access == "" {
+			access = "locked"
+		}
+		out = append(out, NativeModelEntry{Key: key, Name: name, Open: open, Access: access})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// nativeModels pins the catalog and session probe to the operator's active
+// account. It performs bounded read-only GETs only: no session creation, no
+// spend, no redirects, no account switching.
+func (s *Scheduler) nativeModels(ctx context.Context) (map[string]float64, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c, token, err := s.nativeCatalogToken(ctx)
+	if err != nil {
+		return nil, "", err
 	}
 	// nil means the catalog is unavailable; an empty non-nil map is a valid
 	// catalog with no models.
@@ -202,11 +274,11 @@ func (s *Scheduler) nativeModels(ctx context.Context) (map[string]float64, strin
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		models = fetchCatalog(modelsCtx, &c, token)
+		models = fetchCatalog(modelsCtx, c, token)
 	}()
 	go func() {
 		defer wg.Done()
-		info, probeErr = nativeSession(modelsCtx, &c, token, gatewayAutoModel)
+		info, probeErr = nativeSession(modelsCtx, c, token, gatewayAutoModel)
 	}()
 	wg.Wait()
 	if probeErr != nil {

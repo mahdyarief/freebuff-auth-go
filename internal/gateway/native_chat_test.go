@@ -155,7 +155,12 @@ func nativeChatTestCtx(home, key string, rec nativeSessionRecorder) context.Cont
 	return ctx
 }
 
-func nativeChatTestSessionResponse(id, model string, expires time.Time) *http.Response {
+// nativeChatTestSessionResponse answers with the instance the request bound, so
+// the fixture behaves like the real instance-bound session row.
+func nativeChatTestSessionResponse(req *http.Request, id, model string, expires time.Time) *http.Response {
+	if inst := req.Header.Get("x-freebuff-instance-id"); inst != "" {
+		id = inst
+	}
 	body, _ := json.Marshal(map[string]any{
 		"status":      "active",
 		"instanceId":  id,
@@ -251,11 +256,11 @@ func TestNativeProviderRequestMetadataAndTokenPerRequest(t *testing.T) {
 			t.Errorf("%s auth = %q, want token %q", req.URL.Path, got, currentToken)
 		}
 		for _, h := range []string{
-			"User-Agent", "x-freebuff-instance-id", "x-freebuff-model",
+			"x-freebuff-model", "x-freebuff-wallet-spend-limit",
 			"x-freebuff-device-key-id", "x-freebuff-device-signature",
 			"x-freebuff-device-timestamp", "x-freebuff-acting-user-id",
 			"x-freebuff-reuse-instance-id", "x-freebuff-takeover-instance-id",
-			"x-freebuff-multi-session", "cookie",
+			"x-freebuff-purchase-continuity", "cookie",
 		} {
 			if got := req.Header.Get(h); got != "" {
 				t.Errorf("%s sent unexpected header %s=%q", req.URL.Path, h, got)
@@ -263,7 +268,7 @@ func TestNativeProviderRequestMetadataAndTokenPerRequest(t *testing.T) {
 		}
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/freebuff/session":
-			return nativeChatTestSessionResponse("sess-1", lockedModel, expires)
+			return nativeChatTestSessionResponse(req, "sess-1", lockedModel, expires)
 		case req.Method == http.MethodPost && req.URL.Path == "/api/v1/chat/completions":
 			recordCalledBeforeChat = recorded == 1
 			var obj map[string]any
@@ -274,8 +279,9 @@ func TestNativeProviderRequestMetadataAndTokenPerRequest(t *testing.T) {
 				t.Errorf("upstream model = %v, want locked %q", obj["model"], lockedModel)
 			}
 			meta, _ := obj["codebuff_metadata"].(map[string]any)
-			if len(meta) != 4 || meta["freebuff_instance_id"] != "sess-1" || meta["cost_mode"] != "free" {
-				t.Errorf("metadata = %#v, want real session id, run id, client id and free cost mode", meta)
+			if len(meta) != 6 || meta["freebuff_instance_id"] != req.Header.Get("x-freebuff-instance-id") || meta["cost_mode"] != "free" ||
+				meta["freebuff_multi_session"] != "1" || meta["surface"] != "cli" {
+				t.Errorf("metadata = %#v, want real session id, run id, client id, free cost mode, multi-session and cli surface", meta)
 			}
 			runIDs := rt.runIDs()
 			if len(runIDs) == 0 || meta["run_id"] != runIDs[len(runIDs)-1] {
@@ -306,7 +312,7 @@ func TestNativeProviderRequestMetadataAndTokenPerRequest(t *testing.T) {
 	body := `{"model":"freebuff-auto","stream":false,"stream_options":{"include_usage":true},"tools":[],"messages":[{"role":"user","content":"hello"}]}`
 	rec := nativeSessionRecorder(func(ctx context.Context, info nativeSessionInfo) error {
 		recorded++
-		if info.ID != "sess-1" || info.Model != lockedModel || !info.ExpiresAt.Equal(expires.UTC()) {
+		if !strings.HasPrefix(info.ID, "cli:") || info.Model != lockedModel || !info.ExpiresAt.Equal(expires.UTC()) {
 			t.Errorf("recorded session = %+v", info)
 		}
 		return nil
@@ -367,7 +373,7 @@ func TestNativeProviderStreamingUsageOnlyFinalChunk(t *testing.T) {
 	var gotBody map[string]any
 	rt := &nativeChatTestRT{handler: func(req *http.Request, body []byte) *http.Response {
 		if req.Method == http.MethodGet {
-			return nativeChatTestSessionResponse("sess-stream", lockedModel, expires)
+			return nativeChatTestSessionResponse(req, "sess-stream", lockedModel, expires)
 		}
 		if req.URL.Path != "/api/v1/chat/completions" {
 			t.Fatalf("unexpected path %s", req.URL.Path)
@@ -421,7 +427,7 @@ func TestNativeProviderStreamingUsageOnlyFinalChunk(t *testing.T) {
 	// Truncated SSE without [DONE] fails closed as a bad response.
 	rt.handler = func(req *http.Request, body []byte) *http.Response {
 		if req.Method == http.MethodGet {
-			return nativeChatTestSessionResponse("sess-stream", lockedModel, expires)
+			return nativeChatTestSessionResponse(req, "sess-stream", lockedModel, expires)
 		}
 		return nativeChatTestSSEResponse(
 			"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n",
@@ -449,7 +455,7 @@ func TestNativeProviderValidationAndFailClosed(t *testing.T) {
 	newRT := func() *nativeChatTestRT {
 		return &nativeChatTestRT{handler: func(req *http.Request, body []byte) *http.Response {
 			if req.Method == http.MethodGet && req.URL.Path == "/api/v1/freebuff/session" {
-				return nativeChatTestSessionResponse("sess-v", lockedModel, expires)
+				return nativeChatTestSessionResponse(req, "sess-v", lockedModel, expires)
 			}
 			return nativeChatTestJSONResponse(http.StatusOK, `{"id":"ok","object":"chat.completion","choices":[]}`)
 		}}
@@ -524,7 +530,7 @@ func TestNativeProviderValidationAndFailClosed(t *testing.T) {
 
 	// An expired session response fails before chat.
 	rt.handler = func(req *http.Request, body []byte) *http.Response {
-		return nativeChatTestSessionResponse("sess-old", lockedModel, time.Now().Add(-time.Minute))
+		return nativeChatTestSessionResponse(req, "sess-old", lockedModel, time.Now().Add(-time.Minute))
 	}
 	err = chat(nativeChatTestCtx(home, key, nil), []byte(`{"model":"freebuff-auto","messages":[{"role":"user","content":"hi"}]}`), func([]byte) error { return nil })
 	if ae := nativeChatTestAPIError(t, err); ae.Code != "session_expired" {
@@ -591,7 +597,7 @@ func TestNativeProviderNoRedirectsAndSanitizedErrors(t *testing.T) {
 	var chatResp *http.Response
 	rt := &nativeChatTestRT{handler: func(req *http.Request, body []byte) *http.Response {
 		if req.Method == http.MethodGet {
-			return nativeChatTestSessionResponse("sess-err", lockedModel, expires)
+			return nativeChatTestSessionResponse(req, "sess-err", lockedModel, expires)
 		}
 		return chatResp
 	}}
@@ -688,7 +694,7 @@ func TestNativeProviderSessionExpiryDuringStream(t *testing.T) {
 
 	rt := &nativeChatTestRT{handler: func(req *http.Request, body []byte) *http.Response {
 		if req.Method == http.MethodGet {
-			return nativeChatTestSessionResponse("sess-exp", lockedModel, expires)
+			return nativeChatTestSessionResponse(req, "sess-exp", lockedModel, expires)
 		}
 		return nativeChatTestSSEResponse(
 			"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"one\"}}]}\n\n",

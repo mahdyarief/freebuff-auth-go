@@ -42,7 +42,7 @@ func parseAutoThreshold(s string) (float64, error) {
 // ownership lock). The pick is rechecked under the lock and the claim is
 // persisted before the lock is released, so a racing run auto or gateway
 // request can never claim the same account.
-func (a *App) pickAutoAccount(mgr *registry.Manager, state *registry.State, min float64, explicit bool) (*registry.Account, error) {
+func (a *App) pickAutoAccount(mgr *registry.Manager, state *registry.State, min float64, explicit, claim bool) (*registry.Account, error) {
 	if err := mgr.EnsureRoot(); err != nil {
 		return nil, err
 	}
@@ -111,6 +111,9 @@ func (a *App) pickAutoAccount(mgr *registry.Manager, state *registry.State, min 
 	}
 	for i := range state.Accounts {
 		if state.Accounts[i].Key == key {
+			if !claim {
+				return &state.Accounts[i], nil
+			}
 			// Claim it now under the lock; runAccount rewrites this same record
 			// with the details and preserves owner/session id.
 			cwd, _ := os.Getwd()

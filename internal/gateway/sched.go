@@ -62,6 +62,10 @@ type Scheduler struct {
 	// accounts to evade a queue or limit.
 	nativeOnly bool
 	nativeKey  string
+	// nativePinned is true when the operator chose nativeKey explicitly
+	// (PinNativeAccount) rather than inheriting state.Active; the registry's
+	// active account may then legitimately differ from the pinned key.
+	nativePinned bool
 	// pendingModel holds only the id of an explicit native model the client
 	// chose while no session was active. It is never persisted, never spent
 	// on, and is cleared once a matching session or matching choice appears.
@@ -171,6 +175,19 @@ func NewScheduler(home string, upstream ChatFunc) *Scheduler {
 // freebuff-auto.
 func NewNativeScheduler(home string, upstream ChatFunc) *Scheduler {
 	return newCLIScheduler(home, upstream, true)
+}
+
+// PinNativeAccount makes a native scheduler act on one explicit account,
+// including one that is not the registry's active account. It must be called
+// before any other method and only when caller-side session admission is
+// acceptable (the caller supplies its own consent); the scheduler then permits
+// only that account and refuses a vanished one.
+func (s *Scheduler) PinNativeAccount(key string) {
+	if s == nil || !s.nativeOnly || key == "" {
+		return
+	}
+	s.nativeKey = key
+	s.nativePinned = true
 }
 
 func newBaseScheduler(home string, upstream ChatFunc) *Scheduler {

@@ -106,12 +106,12 @@ func TestPickAutoAccount_ClaimsAndFetchesFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{}
-	first, err := app.pickAutoAccount(mgr, &state, autoMinBucks, false)
+	first, err := app.pickAutoAccount(mgr, &state, autoMinBucks, false, true)
 	if err != nil {
 		t.Fatalf("first pick: %v", err)
 	}
 	afterFirst := len(srv.Requests())
-	second, err := app.pickAutoAccount(mgr, &state, autoMinBucks, false)
+	second, err := app.pickAutoAccount(mgr, &state, autoMinBucks, false, true)
 	if err != nil {
 		t.Fatalf("second pick: %v", err)
 	}

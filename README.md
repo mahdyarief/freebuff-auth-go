@@ -113,6 +113,43 @@ returned HTTP 410 `update_required`. Activation can still spend Freebucks. See
 [docs/gateway.md](docs/gateway.md) for scope, usage, diagnostics, references and
 limits.
 
+## Models and one-shot prompts
+
+The easiest path from a prompt to a reply, without opening a chat client.
+
+**1. See what you can use.** `models` reads the account's live Freebuff catalog
+and prints each model's ID, name and open/locked state:
+
+```bash
+freebuff-auth models            # open models on the active account
+freebuff-auth models -a work    # a specific account
+freebuff-auth models --all      # include locked models
+```
+
+```
+  ID            MODEL                          ACCESS
+  m-02244092cb  Glyph Cluster                  open
+  m-61c26317cc  DeepSeek V4.1 Flash Efficient  open
+  ...
+```
+
+**2. Ask with an ID.** Pass any `open` ID to `ask`. It sends one prompt, streams
+the reply to the terminal and exits, starting one session if the account has
+none:
+
+```bash
+freebuff-auth ask -a work --model m-02244092cb 'summarize this'
+freebuff-auth ask --model m-61c26317cc 'say hai'    # active account
+```
+
+Leave out `--model` to use the account's active model, or use
+`--json` for a single `{account, model, text}` object in scripts. Locked IDs are
+rejected before any spend; run `models --all` to check a name against its ID.
+
+The IDs are the same ones the gateway serves at `GET /v1/models`. They come from
+the server catalog and can change when it refreshes, so read `models` instead of
+hardcoding an ID.
+
 ## Install
 
 ### 1. Requirements

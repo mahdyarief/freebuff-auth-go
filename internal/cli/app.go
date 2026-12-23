@@ -104,6 +104,10 @@ func (a *App) dispatch(mgr *registry.Manager) error {
 		return a.cmdPaths(mgr)
 	case "run":
 		return a.cmdRunWithAccount(mgr)
+	case "ask":
+		return a.cmdAsk(mgr)
+	case "models":
+		return a.cmdModels(mgr)
 	case "sessions":
 		return a.cmdSessions(mgr)
 	case "credits":

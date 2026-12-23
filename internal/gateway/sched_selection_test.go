@@ -44,7 +44,7 @@ func newNativeSelectionFixture(t *testing.T, models ...string) *nativeSelectionF
 			if model == "" {
 				return nativeChatTestJSONResponse(http.StatusNotFound, `{"error":"none"}`)
 			}
-			return nativeChatTestSessionResponse("sess-1", model, time.Now().Add(30*time.Minute))
+			return nativeChatTestSessionResponse(req, "sess-1", model, time.Now().Add(30*time.Minute))
 		case "/api/v1/chat/completions":
 			f.upstream.Add(1)
 			select {
